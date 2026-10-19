@@ -156,7 +156,7 @@ struct ChatScreen: View {
         // Переслать: выбор переписки — шторкой в стиле приложения
         .glassActions(item: $forwarding, title: { _ in t("Переслать") }, cancel: true) { message in
             otherChats.map { target in
-                GlassAction(icon: .forward, title: target.peer.name) {
+                GlassAction(icon: .forward, title: target.shown.name) {
                     model.forward(chat.id, message.id, to: target.id)
                 }
             }
@@ -167,12 +167,13 @@ struct ChatScreen: View {
     private func bubble(_ message: Message, _ proxy: ScrollViewProxy) -> some View {
         Bubble(
             message: message,
-            peerName: chat.peer.firstName,
+            peerName: chat.shown.firstName,
             author: authorOf(message),
             hidden: hiddenOf(message),
             group: chat.isGroup,
             onReply: { replyTo = model.replyRef(chat.id, message) },
             onForward: { forwarding = message },
+            onSaveToPersonal: chat.personal ? nil : { model.saveToPersonal(chat.id, message.id) },
             pinned: chat.pinnedId == message.id,
             onPin: { model.togglePin(chat.id, message.id) },
             onQuote: { id in
@@ -208,7 +209,7 @@ struct ChatScreen: View {
         var list = [GlassAction(icon: .image, title: t("Фон переписки")) { choosingBackdrop = true }]
         if chat.isGroup {
             list.append(GlassAction(icon: .groups, title: t("О группе")) { groupInfo = true })
-        } else {
+        } else if !chat.personal {
             let secretTitle = chat.secret ? t("Выключить шифрование") : t("Сквозное шифрование")
             list.append(GlassAction(icon: .lock, title: secretTitle) { model.setSecret(chat.id, !chat.secret) })
         }
@@ -274,9 +275,9 @@ struct ChatScreen: View {
             // Нажатие на собеседника — его страница; на группу — «О группе»
             Button { openHeader() } label: {
                 HStack(spacing: 12) {
-                    Avatar(user: chat.peer, size: 40, showOnline: !chat.isGroup)
+                    Avatar(user: chat.shown, size: 40, showOnline: !chat.isGroup && !chat.personal)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(chat.peer.name).textStyle(.title).lineLimit(1)
+                        Text(chat.shown.name).textStyle(.title).lineLimit(1)
                         Text(subtitle)
                             .textStyle(.bodySmall, subtitleLit ? Palette.lilac : Palette.mist)
                             .lineLimit(1)
@@ -286,7 +287,7 @@ struct ChatScreen: View {
             .buttonStyle(.plain)
             Spacer()
             // Звонок: голосом или видео (в группах — позже, вместе с групповыми звонками)
-            if !blocked && !chat.isGroup && !chat.request {
+            if !blocked && !chat.isGroup && !chat.request && !chat.personal {
                 Button { call(video: false) } label: {
                     Glyph(kind: .phone, color: Palette.ink, size: 22).frame(width: 40, height: 44).contentShape(Rectangle())
                 }
@@ -315,7 +316,7 @@ struct ChatScreen: View {
     private func openHeader() {
         if chat.isGroup {
             groupInfo = true
-        } else {
+        } else if !chat.personal {
             model.openPerson(chat.peer.id)
         }
     }
@@ -323,7 +324,7 @@ struct ChatScreen: View {
     /// Подзаголовок светится, когда печатают или собеседник в сети.
     private var subtitleLit: Bool {
         if model.state.typingTitle(chat) != nil { return true }
-        return !chat.isGroup && chat.peer.online
+        return !chat.isGroup && !chat.personal && chat.peer.online
     }
 
     /// В группе — кто написал (имя над пузырём).
@@ -342,6 +343,7 @@ struct ChatScreen: View {
     /// Под именем: печатает, число участников, шифрование и исчезающие, «в сети» или логин.
     private var subtitle: String {
         if let typing = model.state.typingTitle(chat) { return typing }
+        if chat.personal { return t("Заметки, ссылки и файлы — для себя") }
         if let g = chat.group { return tf("Участников: %s", g.memberIds.count) }
         let secret = secretStatus(chat)
         if !secret.isEmpty { return secret }
@@ -442,6 +444,8 @@ private struct Bubble: View {
     var group: Bool = false
     let onReply: () -> Void
     let onForward: () -> Void
+    /// «В Личное» — копия себе; nil — не показывать (уже в «Личном»).
+    var onSaveToPersonal: (() -> Void)? = nil
     let pinned: Bool
     let onPin: () -> Void
     let onQuote: (Int64) -> Void
@@ -622,6 +626,11 @@ private struct Bubble: View {
         var list = [
             GlassAction(icon: .reply, title: t("Ответить"), action: onReply),
             GlassAction(icon: .forward, title: t("Переслать"), action: onForward),
+        ]
+        if let save = onSaveToPersonal {
+            list.append(GlassAction(icon: .bookmark, title: t("В Личное"), action: save))
+        }
+        list += [
             GlassAction(icon: .pushpin, title: pinned ? t("Открепить") : t("Закрепить"), action: onPin),
             GlassAction(icon: .trash, title: t("Удалить у себя"), destructive: true) { onDelete(false) },
             GlassAction(icon: .trash, title: t("Удалить у всех"), destructive: true) { onDelete(true) },

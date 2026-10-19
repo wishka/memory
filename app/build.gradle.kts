@@ -169,18 +169,18 @@ dependencies {
 
     // Пуши с сервера (FCM). Плагин google-services не нужен: ключи
     // проекта приходят через BuildConfig, Firebase запускается вручную
-    implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
+    implementation(platform("com.google.firebase:firebase-bom:35.0.2"))
     implementation("com.google.firebase:firebase-messaging")
 
     // Сеть: запросы к серверу Memory (data/net, net/AndroidNet.kt)
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.0")
     // Отправка, пока приложение закрыто (net/NetWorker.kt)
-    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 
     // Отчёты о сбоях и статистика — только с согласия (telemetry/TelemetrySetup.kt)
-    implementation("io.sentry:sentry-android:8.58.0")
+    implementation("io.sentry:sentry-android:8.61.0")
 
     testImplementation("junit:junit:4.13.2")
     // Настоящий org.json для юнит-тестов: в android.jar он пустой («not mocked»)
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20260814")
 }

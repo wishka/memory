@@ -18,8 +18,10 @@ struct ChatsScreen: View {
         let state = model.state
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
         let source: [Chat] = section == .requests ? state.requestChats : state.chatList
-        return source.filter {
-            needle.isEmpty || $0.peer.name.lowercased().contains(needle) || $0.peer.handle.contains(needle)
+        return source.filter { c in
+            if needle.isEmpty { return true }
+            if c.shown.name.lowercased().contains(needle) { return true }
+            return !c.personal && c.peer.handle.contains(needle)
         }
     }
 
@@ -68,7 +70,7 @@ struct ChatsScreen: View {
         .scrollDismissesKeyboard(.interactively)
         .toast($notice)
         .sheet(isPresented: $newGroup) { NewGroupSheet(model: model) }
-        .glassActions(item: $menuChat, title: { $0.peer.name }) { chat in
+        .glassActions(item: $menuChat, title: { $0.shown.name }) { chat in
             menu(chat, blocked: model.state.isBlocked(chat.peer.id))
         }
         .background(
@@ -132,15 +134,20 @@ struct ChatsScreen: View {
         } else {
             items.append(GlassAction(icon: .chats, title: t("Отметить непрочитанным")) { model.markUnread(chat.id) })
         }
-        items.append(GlassAction(icon: .block, title: blocked ? t("Разблокировать") : t("Заблокировать")) {
-            if blocked { model.unblock(chat.peer.id) } else { model.block(chat.peer.id) }
-        })
+        // «Личное» — себе: не заблокировать и не удалить, только очистить
+        if !chat.personal {
+            items.append(GlassAction(icon: .block, title: blocked ? t("Разблокировать") : t("Заблокировать")) {
+                if blocked { model.unblock(chat.peer.id) } else { model.block(chat.peer.id) }
+            })
+        }
         items.append(GlassAction(icon: .trash, title: t("Очистить историю")) {
-            confirm = ChatConfirm(chatId: chat.id, peer: chat.peer.name, delete: false)
+            confirm = ChatConfirm(chatId: chat.id, peer: chat.shown.name, delete: false)
         })
-        items.append(GlassAction(icon: .trash, title: t("Удалить чат"), destructive: true) {
-            confirm = ChatConfirm(chatId: chat.id, peer: chat.peer.name, delete: true)
-        })
+        if !chat.personal {
+            items.append(GlassAction(icon: .trash, title: t("Удалить чат"), destructive: true) {
+                confirm = ChatConfirm(chatId: chat.id, peer: chat.peer.name, delete: true)
+            })
+        }
         return items
     }
 }
@@ -185,10 +192,10 @@ private struct ChatRow: View {
 
     private var content: some View {
             HStack(spacing: 14) {
-                Avatar(user: chat.peer, size: 50, showOnline: true)
+                Avatar(user: chat.shown, size: 50, showOnline: !chat.personal)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
-                        Text(chat.peer.name).textStyle(.title).lineLimit(1)
+                        Text(chat.shown.name).textStyle(.title).lineLimit(1)
                         Spacer()
                         if chat.muted { Glyph(kind: .bellOff, color: Palette.mist, size: 16) }
                         if chat.onTop { Glyph(kind: .pushpin, color: Palette.lilac, size: 16) }

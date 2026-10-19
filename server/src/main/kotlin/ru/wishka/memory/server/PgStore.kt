@@ -520,6 +520,9 @@ class PgStore(url: String, user: String, password: String) : Store {
         if (before == null) query("SELECT id, chat_id, author, sent_at, body FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?", chatId, limit, map = ::messageOf)
         else query("SELECT id, chat_id, author, sent_at, body FROM messages WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT ?", chatId, before, limit, map = ::messageOf)
 
+    override fun deleteMessage(id: Long) { update("DELETE FROM messages WHERE id = ?", id) }
+    override fun clearMessages(chatId: Int) { update("DELETE FROM messages WHERE chat_id = ?", chatId) }
+
     // ── Загрузки ─────────────────────────────────────────────────────
 
     override fun createUpload(row: UploadRow) {

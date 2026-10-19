@@ -65,7 +65,7 @@ fun ChatsScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues)
     val needle = query.trim().lowercase()
     val source = if (section == 1) state.requestChats else state.chatList
     val chats = source.filter {
-        needle.isEmpty() || it.peer.name.lowercase().contains(needle) || it.peer.handle.contains(needle)
+        needle.isEmpty() || it.shown.name.lowercase().contains(needle) || (!it.personal && it.peer.handle.contains(needle))
     }
 
     LazyColumn(
@@ -159,12 +159,12 @@ private fun ChatRow(chat: Chat, blocked: Boolean, vm: AppViewModel, onClick: () 
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(chat.peer, size = 50.dp, showOnline = true)
+        Avatar(chat.shown, size = 50.dp, showOnline = !chat.personal)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    chat.peer.name,
+                    chat.shown.name,
                     style = MaterialTheme.typography.titleMedium,
                     color = Palette.Ink,
                     modifier = Modifier.weight(1f),
@@ -222,12 +222,13 @@ private fun ChatRow(chat: Chat, blocked: Boolean, vm: AppViewModel, onClick: () 
         } else {
             MenuRow(LineIcon.Chats, t("Отметить непрочитанным")) { menu = false; vm.markUnread(chat.id) }
         }
-        MenuRow(LineIcon.Block, if (blocked) t("Разблокировать") else t("Заблокировать")) {
+        // «Личное» — себя не заблокировать и не удалить, только очистить
+        if (!chat.personal) MenuRow(LineIcon.Block, if (blocked) t("Разблокировать") else t("Заблокировать")) {
             menu = false
             if (blocked) vm.unblock(chat.peer.id) else vm.block(chat.peer.id)
         }
         MenuRow(LineIcon.Trash, t("Очистить историю")) { menu = false; confirm = ChatConfirm.Clear }
-        MenuRow(LineIcon.Trash, t("Удалить чат"), color = Palette.Lilac) { menu = false; confirm = ChatConfirm.Delete }
+        if (!chat.personal) MenuRow(LineIcon.Trash, t("Удалить чат"), color = Palette.Lilac) { menu = false; confirm = ChatConfirm.Delete }
     }
     }
     confirm?.let { what ->

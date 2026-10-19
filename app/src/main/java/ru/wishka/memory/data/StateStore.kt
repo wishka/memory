@@ -634,6 +634,7 @@ class StateStore(private val context: Context) {
             .put("backdrop", c.backdrop?.let { backdrop(it) } ?: JSONObject.NULL)
             .put("messages", JSONArray(c.messages.map { message(it) }))
             .put("request", c.request)
+            .put("personal", c.personal)
             .put("group", c.group?.let { g ->
                 JSONObject().put("title", g.title).put("members", JSONArray(g.memberIds)).put("admins", JSONArray(g.adminIds.toList()))
                     .put("owner", g.ownerId).put("hue", g.hue.toDouble())
@@ -644,7 +645,7 @@ class StateStore(private val context: Context) {
                 ChatGroup(g.optString("title"), g.optJSONArray("members").ints(), g.optJSONArray("admins").ints().toSet(), g.optInt("owner"), g.optDouble("hue", 0.62).toFloat())
             }
             val id = o.getInt("id")
-            return chatBody(o, id, group?.asUser(id) ?: person(o.getInt("peer"))).copy(group = group, request = o.optBoolean("request"))
+            return chatBody(o, id, group?.asUser(id) ?: person(o.getInt("peer"))).copy(group = group, request = o.optBoolean("request"), personal = o.optBoolean("personal"))
         }
 
         private fun chatBody(o: JSONObject, id: Int, peer: User) = Chat(

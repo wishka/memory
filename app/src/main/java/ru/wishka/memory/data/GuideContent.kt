@@ -329,6 +329,15 @@ internal object GuideContent {
                 action = GuideAction.Chats,
             ),
             GuideTopic(
+                "personal", GuideText("«Личное»", "Personal", "«Անձնական»"),
+                listOf(
+                    GuideText("«Личное» — переписка с самим собой: заметки, ссылки, фото и файлы, которые нужно не потерять.", "Personal is a chat with yourself: notes, links, photos and files you don’t want to lose.", "«Անձնական»-ը զրույց է ինքներդ ձեզ հետ՝ նշումներ, հղումներ, լուսանկարներ և ֆայլեր, որոնք չեք ուզում կորցնել։"),
+                    GuideText("Сохранить туда сообщение — долгое нажатие на него → «В Личное»; запись — «Репост» → «В Личное».", "To save a message there, long-press it → “Save to Personal”; for a post — “Repost” → “Save to Personal”.", "Հաղորդագրությունը պահելու համար երկար սեղմեք դրա վրա → «Պահել «Անձնական»-ում»․ գրառման համար՝ «Վերահրապարակում» → «Պահել «Անձնական»-ում»։"),
+                    GuideText("С сервером «Личное» одно на всех ваших телефонах. Удалить его нельзя — только очистить.", "With the server, Personal is the same on all your phones. It can’t be deleted — only cleared.", "Սերվերի հետ «Անձնական»-ը նույնն է ձեր բոլոր հեռախոսներում։ Այն ջնջել հնարավոր չէ, միայն մաքրել։"),
+                ),
+                action = GuideAction.Chats,
+            ),
+            GuideTopic(
                 "groups", GuideText("Групповые чаты", "Group chats", "Խմբային զրույցներ"),
                 listOf(
                     GuideText("«Чаты» → значок группы вверху: название и друзья — и группа готова.", "Chats → the group icon at the top: give it a name, pick friends — done.", "«Զրույցներ» → վերևի խմբի պատկերակը․ անուն և ընկերներ — խումբը պատրաստ է։"),

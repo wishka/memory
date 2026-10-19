@@ -188,6 +188,10 @@ interface Store {
     fun messages(chatId: Int, before: Long?, limit: Int): List<MessageRow>
     /** Сообщение по переписке, автору и времени сервера (для жалоб). */
     fun messageAt(chatId: Int, author: Int, sentAt: Long): MessageRow?
+    /** Удалить сообщение (в «Личном»: по времени сервера). */
+    fun deleteMessage(id: Long)
+    /** Очистить переписку целиком. */
+    fun clearMessages(chatId: Int)
 
     // Загрузки
     fun createUpload(row: UploadRow)

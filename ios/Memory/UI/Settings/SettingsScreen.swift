@@ -574,7 +574,7 @@ private struct NotificationsPage: View {
                     MutedRow(title: g.name, kind: t("Группа")) { model.toggleGroupMute(g.id) }
                 }
                 ForEach(mutedChats) { c in
-                    MutedRow(title: c.peer.name, kind: t("Переписка")) { model.toggleChatMute(c.id) }
+                    MutedRow(title: c.shown.name, kind: t("Переписка")) { model.toggleChatMute(c.id) }
                 }
             }
         }

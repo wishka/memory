@@ -327,6 +327,15 @@ enum GuideContent {
             tip: nil, action: .chats
         ))
         topics.append(GuideTopic(
+            id: "personal", title: GuideText(ru: "«Личное»", en: "Personal", hy: "«Անձնական»"),
+            steps: [
+                GuideText(ru: "«Личное» — переписка с самим собой: заметки, ссылки, фото и файлы, которые нужно не потерять.", en: "Personal is a chat with yourself: notes, links, photos and files you don’t want to lose.", hy: "«Անձնական»-ը զրույց է ինքներդ ձեզ հետ՝ նշումներ, հղումներ, լուսանկարներ և ֆայլեր, որոնք չեք ուզում կորցնել։"),
+                GuideText(ru: "Сохранить туда сообщение — долгое нажатие на него → «В Личное»; запись — «Репост» → «В Личное».", en: "To save a message there, long-press it → “Save to Personal”; for a post — “Repost” → “Save to Personal”.", hy: "Հաղորդագրությունը պահելու համար երկար սեղմեք դրա վրա → «Պահել «Անձնական»-ում»․ գրառման համար՝ «Վերահրապարակում» → «Պահել «Անձնական»-ում»։"),
+                GuideText(ru: "С сервером «Личное» одно на всех ваших телефонах. Удалить его нельзя — только очистить.", en: "With the server, Personal is the same on all your phones. It can’t be deleted — only cleared.", hy: "Սերվերի հետ «Անձնական»-ը նույնն է ձեր բոլոր հեռախոսներում։ Այն ջնջել հնարավոր չէ, միայն մաքրել։"),
+            ],
+            tip: nil, action: .chats
+        ))
+        topics.append(GuideTopic(
             id: "groups", title: GuideText(ru: "Групповые чаты", en: "Group chats", hy: "Խմբային զրույցներ"),
             steps: [
                 GuideText(ru: "«Чаты» → значок группы вверху: название и друзья — и группа готова.", en: "Chats → the group icon at the top: give it a name, pick friends — done.", hy: "«Զրույցներ» → վերևի խմբի պատկերակը․ անուն և ընկերներ — խումբը պատրաստ է։"),

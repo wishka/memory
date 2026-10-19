@@ -42,6 +42,11 @@ sealed class RtEvent {
         override val chatId: Int get() = 0
     }
 
+    /** «Личное»: сообщение (по времени сервера) удалили на другом телефоне. */
+    data class MessageDeleted(override val chatId: Int, val sentAt: Long) : RtEvent()
+    /** «Личное» очистили на другом телефоне. */
+    data class ChatCleared(override val chatId: Int) : RtEvent()
+
     fun json(): JSONObject = when (this) {
         is NewMessage -> JSONObject().put("type", "message").put("chat", chatId).put("message", message)
         is Typing -> JSONObject().put("type", "typing").put("chat", chatId).put("user", userId).put("on", typing)
@@ -53,6 +58,8 @@ sealed class RtEvent {
         is Call -> JSONObject().put("type", "call").put("id", id).put("state", state).put("from", from).put("video", video).put("user", user ?: JSONObject.NULL)
         is Live -> JSONObject().put("type", "live").put("id", id).put("state", state).put("live", live ?: JSONObject.NULL).put("viewers", viewers).put("hearts", hearts)
         is LiveComment -> JSONObject().put("type", "live_comment").put("id", liveId).put("comment", comment)
+        is MessageDeleted -> JSONObject().put("type", "message_deleted").put("chat", chatId).put("sentAt", sentAt)
+        is ChatCleared -> JSONObject().put("type", "chat_cleared").put("chat", chatId)
     }
 
     companion object {
@@ -71,6 +78,8 @@ sealed class RtEvent {
                 "call" -> Call(o.optLong("id"), o.optString("state"), o.optInt("from"), o.optBoolean("video"), o.optJSONObject("user"))
                 "live" -> Live(o.optLong("id"), o.optString("state"), o.optJSONObject("live"), o.optInt("viewers"), o.optInt("hearts"))
                 "live_comment" -> o.optJSONObject("comment")?.let { LiveComment(o.optLong("id"), it) }
+                "message_deleted" -> MessageDeleted(chat, o.optLong("sentAt"))
+                "chat_cleared" -> ChatCleared(chat)
                 else -> null
             }
         }
