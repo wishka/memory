@@ -1645,6 +1645,8 @@ class AppViewModel(
         refreshNetCounters()
         kickNet()
         attachments.filter { it.isGif }.forEach(::rememberGif)
+        // «Личное» — себе: никто не отвечает и не голосует
+        if (chatId == PERSONAL_CHAT_ID) return
         // Опрос в переписке: собеседник отвечает голосом через пару секунд
         if (built != null) later(4_000, 12_000) {
             val pick = Random.nextInt(built.options.size)
@@ -2125,6 +2127,7 @@ class AppViewModel(
 
     /** Печатаю в переписке: собеседникам — «печатает…» (не чаще раза в 3 секунды). */
     fun typing(chatId: Int) {
+        if (chatId == PERSONAL_CHAT_ID) return
         val now = clock()
         if (now - (typingSentAt[chatId] ?: 0) < 3_000) return
         typingSentAt[chatId] = now
@@ -2134,8 +2137,8 @@ class AppViewModel(
     /** Открыл переписку — «прочитано» до последнего пришедшего. */
     private fun sendRead(chatId: Int) {
         val chat = _state.value.chats.firstOrNull { it.id == chatId } ?: return
-        // Запрос ещё не принят — человек не должен знать, что прочитали
-        if (chat.request) return
+        // Запрос ещё не принят — человек не должен знать, что прочитали; в «Личном» читать некому
+        if (chat.request || chat.personal) return
         val upTo = chat.messages.filter { !it.fromMe }.maxOfOrNull { it.sentAt } ?: return
         if (upTo <= 0) return
         runCatching {
@@ -2146,6 +2149,8 @@ class AppViewModel(
 
     /** Событие живого канала: сообщение, «печатает», «прочитано», состав группы. */
     fun onRealtime(event: RtEvent) {
+        // «Личное» — свои телефоны: отдельно (своё сообщение обычной переписке не нужно)
+        if (personalServerId != 0 && event.chatId == personalServerId) return onPersonalEvent(event)
         val s = _state.value
         // Свой номер на сервере — это «я»
         val ev = when (event) {
@@ -2158,10 +2163,12 @@ class AppViewModel(
             is RtEvent.Call -> event
             is RtEvent.Live -> event
             is RtEvent.LiveComment -> event
+            is RtEvent.MessageDeleted, is RtEvent.ChatCleared -> return
         }
         when (ev) {
             is RtEvent.Call -> onCallEvent(ev)
             is RtEvent.Live, is RtEvent.LiveComment -> onLiveEvent(ev)
+            is RtEvent.MessageDeleted, is RtEvent.ChatCleared -> Unit
             is RtEvent.NewMessage -> {
                 val m = runCatching { StateStore.Codec(s.me).messageOf(ev.message) }.getOrNull() ?: return
                 val author = m.authorId
@@ -2457,6 +2464,7 @@ class AppViewModel(
         kickNet()
         if (net.demo == null) {
             runCatching { syncChats() }
+            runCatching { syncPersonal() }
             runCatching { syncFollows() }
             runCatching { syncStories() }
             // «Актуальное»: сначала с сервера, потом — изменения, сделанные без входа
@@ -2491,6 +2499,8 @@ class AppViewModel(
         for (o in net.api.chats()) {
             val chatId = o.optInt("id")
             if (chatId == 0) continue
+            // «Личное» — своё, его сверяет syncPersonal
+            if (o.optString("kind") == "self") { personalServerId = chatId; continue }
             val members = o.optJSONArray("members")?.let { a -> (0 until a.length()).map { Directory.local(a.optInt(it)) } }.orEmpty()
             val local = _state.value.chats.firstOrNull { it.id == chatId }
             if (local == null) {
@@ -2595,6 +2605,11 @@ class AppViewModel(
         val stories = sent.filter { it.kind == OpKind.CreateStory }.associate { it.localId to it.serverId }
         val groupPosts = sent.filter { it.kind == OpKind.CreateGroupPost }.associate { it.localId to it.serverId }
         val prisms = sent.filter { it.kind == OpKind.CreatePrism }.associate { it.localId to it.serverId }
+        // «Личное», ушедшее в фоне: время сервера — по нему его удаляют и узнают при сверке
+        val personal = sent.filter { it.kind == OpKind.SendMessage }.associate { it.localId to it.serverId }
+        if (personal.isNotEmpty()) updateChat(PERSONAL_CHAT_ID) { c ->
+            c.copy(messages = c.messages.map { m -> personal[m.id]?.let { m.copy(sentAt = it, pending = false, delivered = true) } ?: m })
+        }
         serverStoryIds += stories.values
         val me = _state.value.me.id
         _state.update { s ->
@@ -3037,7 +3052,8 @@ class AppViewModel(
     fun sendPostToChat(postId: Long, chatId: Int, text: String = "") {
         val post = _state.value.findPost(postId) ?: return
         Telemetry.track(AppEvent.LinkShared)
-        append(chatId, Message(nextId++, fromMe = true, text = text.trim().take(1000), time = now(), post = postRef(post)))
+        val m = Message(nextId++, fromMe = true, text = text.trim().take(1000), time = now(), post = postRef(post))
+        if (chatId == PERSONAL_CHAT_ID) keepPersonal(m) else append(chatId, m)
         _state.update { it.copy(sharingPostId = null) }
     }
 
@@ -3749,6 +3765,20 @@ class AppViewModel(
      * сервером «у всех» уйдёт собеседнику командой удаления.
      */
     fun deleteMessage(chatId: Int, messageId: Long, forEveryone: Boolean) {
+        // «Личное»: удалить и на сервере — со всех своих телефонов
+        if (chatId == PERSONAL_CHAT_ID && serverMode) {
+            val m = _state.value.chats.firstOrNull { it.id == chatId }?.messages?.firstOrNull { it.id == messageId }
+            if (m != null && m.sentAt > 0) runCatching { net.queueCall("DELETE", "/v1/chats/self/messages/${m.sentAt}") }
+            // Ещё не ушло — снять из очереди (уже уходит — удалится, когда придёт время сервера)
+            else if (m != null) runCatching {
+                val keys = net.queuedPersonal(m.id)
+                keys.forEach(net::discard)
+                // В очереди уже нет, а времени сервера ещё нет — уходит прямо сейчас
+                if (keys.isEmpty()) net.dropPersonalMessage(m.id)
+            }
+            refreshNetCounters()
+            kickNet()
+        }
         _state.update { s ->
             s.copy(chats = s.chats.map { chat ->
                 if (chat.id != chatId) chat
@@ -3789,10 +3819,20 @@ class AppViewModel(
     fun markUnread(chatId: Int) = updateChat(chatId) { it.copy(unread = maxOf(it.unread, 1)) }
 
     /** Очистить историю: сообщения уходят, сама переписка остаётся в списке. */
-    fun clearHistory(chatId: Int) = updateChat(chatId) { it.copy(messages = emptyList(), pinnedId = null, unread = 0) }
+    fun clearHistory(chatId: Int) {
+        updateChat(chatId) { it.copy(messages = emptyList(), pinnedId = null, unread = 0) }
+        if (chatId == PERSONAL_CHAT_ID && serverMode) {
+            // Что ещё не ушло — не уйдёт (иначе пришло бы после очистки и вернулось на все телефоны)
+            runCatching { net.queuedPersonal().forEach(net::discard) }
+            runCatching { net.queueCall("DELETE", "/v1/chats/self/messages", coalesce = "personal-clear") }
+            refreshNetCounters()
+            kickNet()
+        }
+    }
 
-    /** Удалить переписку целиком; открытая — закрывается. */
+    /** Удалить переписку целиком; открытая — закрывается. «Личное» не удаляется — только очищается. */
     fun deleteChat(chatId: Int) {
+        if (chatId == PERSONAL_CHAT_ID) return clearHistory(chatId)
         _state.update { s ->
             s.copy(
                 chats = s.chats.filterNot { it.id == chatId },
@@ -3823,18 +3863,125 @@ class AppViewModel(
         val from = s.chats.firstOrNull { it.id == fromChatId } ?: return
         val original = from.messages.firstOrNull { it.id == messageId } ?: return
         if (s.chats.none { it.id == toChatId }) return
-        val author = original.forwardedFrom ?: if (original.fromMe) s.me.name else from.peer.name
-        append(
-            toChatId,
-            Message(
-                nextId++, fromMe = true, text = original.text, time = now(), attachments = original.attachments, forwardedFrom = author,
-                // Пересланный опрос — новый, с чистыми голосами; место — как есть
-                poll = original.poll?.let { p -> p.copy(id = nextId++, options = p.options.map { it.copy(votes = 0) }, mine = emptySet(), closed = false) },
-                place = original.place,
-                product = original.product,
-            ),
-        )
+        val copy = forwardedCopy(s, from, original)
+        if (toChatId == PERSONAL_CHAT_ID) keepPersonal(copy) else append(toChatId, copy)
         openChat(toChatId)
+    }
+
+    /** Пересланная копия сообщения: от вашего имени, с пометкой, чьё оно было. */
+    private fun forwardedCopy(s: UiState, from: Chat, original: Message): Message {
+        val author = original.forwardedFrom ?: if (original.fromMe) s.me.name else from.shown.name
+        return Message(
+            nextId++, fromMe = true, text = original.text, time = now(), attachments = original.attachments, forwardedFrom = author,
+            // Пересланный опрос — новый, с чистыми голосами; место — как есть
+            poll = original.poll?.let { p -> p.copy(id = nextId++, options = p.options.map { it.copy(votes = 0) }, mine = emptySet(), closed = false) },
+            place = original.place,
+            product = original.product,
+            post = original.post,
+        )
+    }
+
+    // ==================== «ЛИЧНОЕ» ====================
+
+    /** «Личное» есть у каждого: переписка с самим собой (заметки, пересланное себе). */
+    fun ensurePersonal() {
+        _state.update { s ->
+            if (s.chats.any { it.personal }) s
+            else s.copy(chats = listOf(Chat(PERSONAL_CHAT_ID, s.me, emptyList(), personal = true)) + s.chats)
+        }
+    }
+
+    /** Сообщение — в «Личное»: на этом телефоне сразу, на сервер — через очередь (со всех телефонов). */
+    private fun keepPersonal(m: Message) {
+        ensurePersonal()
+        val msg = m.copy(fromMe = true, pending = serverMode)
+        append(PERSONAL_CHAT_ID, msg)
+        if (serverMode) {
+            runCatching { net.queueMessage(PERSONAL_CHAT_ID, msg) }
+            refreshNetCounters()
+            kickNet()
+        }
+    }
+
+    /** «В Личное» из меню сообщения: копия остаётся у вас, переписка не открывается. */
+    fun saveToPersonal(fromChatId: Int, messageId: Long) {
+        val s = _state.value
+        val from = s.chats.firstOrNull { it.id == fromChatId } ?: return
+        val original = from.messages.firstOrNull { it.id == messageId } ?: return
+        keepPersonal(forwardedCopy(s, from, original))
+        _state.update { it.copy(notice = t("Сохранено в «Личное»")) }
+    }
+
+    /** «В Личное» из меню записи — карточкой. */
+    fun savePostToPersonal(postId: Long) {
+        val post = _state.value.findPost(postId) ?: return
+        keepPersonal(Message(nextId++, fromMe = true, text = "", time = now(), post = postRef(post)))
+        _state.update { it.copy(notice = t("Сохранено в «Личное»"), sharingPostId = null, repostingPostId = null) }
+    }
+
+    /** Номер «Личного» на сервере: по нему узнаются события живого канала. */
+    private var personalServerId = 0
+
+    /**
+     * «Личное» с сервера: записанное на других телефонах — сюда, удалённое
+     * там — отсюда (в пределах последних сообщений). Свои ещё не ушедшие — остаются.
+     */
+    suspend fun syncPersonal() {
+        if (!serverMode || !net.session.signedIn) return
+        // Что пришло или ушло, пока шёл запрос, — новее всего, что телефон знал до него: это не трогаем
+        val knownBefore = _state.value.chats.firstOrNull { it.personal }?.messages?.maxOfOrNull { it.sentAt } ?: Long.MIN_VALUE
+        personalServerId = net.api.personalChatId()
+        val (items, complete) = net.api.personalMessages()
+        ensurePersonal()
+        val c = StateStore.Codec(_state.value.me)
+        val device = net.session.deviceId.orEmpty()
+        val chat0 = _state.value.chats.firstOrNull { it.personal } ?: return
+        val hasPending = chat0.messages.any { it.pending }
+        val fresh = items.mapNotNull { o ->
+            // Своё с этого телефона, пока ещё «отправляется», — уже есть здесь
+            if (hasPending && o.optString("device") == device) return@mapNotNull null
+            runCatching { c.messageOf(o) }.getOrNull()
+        }
+        val serverTimes = items.map { it.optLong("sentAt") }.toHashSet()
+        // Удалённым на другом телефоне считаем только то, что попадает в пришедшее окно (не старее последней страницы)
+        val oldest = if (complete) Long.MIN_VALUE else serverTimes.minOrNull() ?: Long.MIN_VALUE
+        val known = chat0.messages.map { it.sentAt }.filter { it > 0 }.toHashSet()
+        val added = fresh.filter { it.sentAt !in known }.map { it.copy(id = nextId++, fromMe = true, pending = false, delivered = true) }
+        _state.update { s ->
+            s.copy(chats = s.chats.map { chat ->
+                if (!chat.personal) chat
+                else {
+                    val have = chat.messages.map { it.sentAt }.toHashSet()
+                    // Удалили на другом телефоне: ушедшее, в пределах страницы, а на сервере его нет
+                    val kept = chat.messages.filter { it.sentAt <= 0 || it.sentAt < oldest || it.sentAt > knownBefore || it.sentAt in serverTimes }
+                    val all = kept + added.filter { it.sentAt !in have }
+                    chat.copy(messages = all.sortedBy { if (it.sentAt > 0) it.sentAt else Long.MAX_VALUE })
+                }
+            })
+        }
+        added.forEach { fetchMessageMedia(PERSONAL_CHAT_ID, it) }
+    }
+
+    /** События «Личного» с других своих телефонов. */
+    private fun onPersonalEvent(event: RtEvent) {
+        when (event) {
+            is RtEvent.NewMessage -> {
+                // Своё же, отправленное с этого телефона, — уже здесь
+                if (event.message.optString("device") == net.session.deviceId.orEmpty()) return
+                val m = runCatching { StateStore.Codec(_state.value.me).messageOf(event.message) }.getOrNull() ?: return
+                ensurePersonal()
+                if (_state.value.chats.firstOrNull { it.personal }?.messages?.any { it.sentAt == m.sentAt && m.sentAt > 0 } == true) return
+                val incoming = m.copy(id = nextId++, fromMe = true, pending = false, delivered = true)
+                append(PERSONAL_CHAT_ID, incoming)
+                fetchMessageMedia(PERSONAL_CHAT_ID, incoming)
+            }
+            is RtEvent.MessageDeleted -> updateChat(PERSONAL_CHAT_ID) { c ->
+                val gone = c.messages.filter { it.sentAt == event.sentAt }.map { it.id }.toSet()
+                c.copy(messages = c.messages.filterNot { it.id in gone }, pinnedId = c.pinnedId?.takeIf { it !in gone })
+            }
+            is RtEvent.ChatCleared -> updateChat(PERSONAL_CHAT_ID) { it.copy(messages = emptyList(), pinnedId = null) }
+            else -> Unit
+        }
     }
 
     /** Какие сообщения удалены «у всех» — для будущей отправки на сервер. */
@@ -4917,6 +5064,7 @@ class AppViewModel(
             )
             s.withMe(me)
         }
+        ensurePersonal()
     }
 
     /** После выхода состояние сбрасывается: следующий вошедший не увидит чужие черновики и переписку. */
@@ -5609,6 +5757,7 @@ class AppViewModel(
                 callLog = snapshot.callLog,
             ).withMe(s.me)
         }
+        ensurePersonal()
         refreshPlan()
     }
 

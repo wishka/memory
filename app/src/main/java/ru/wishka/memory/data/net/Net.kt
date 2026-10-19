@@ -241,7 +241,12 @@ class Net(
             }
             OpKind.SendMessage -> {
                 val m = c.messageOf(JSONObject(op.payload))
-                api.sendRaw(op.target.toInt(), c.messageJson(m.copy(attachments = withRemote(m.attachments, remote))), op.key)
+                val body = c.messageJson(m.copy(attachments = withRemote(m.attachments, remote)))
+                if (op.target == ru.wishka.memory.data.PERSONAL_CHAT_ID.toLong()) {
+                    // «Личное»: сервер сам знает, какая это переписка; device — чтобы этот телефон
+                    // не получил своё же сообщение второй раз по живому каналу
+                    api.send("POST", "/v1/chats/self/messages", body.put("device", session.deviceId.orEmpty()), op.key)
+                } else api.sendRaw(op.target.toInt(), body, op.key)
             }
             OpKind.CreateStory -> {
                 val story = c.storyOf(JSONObject(op.payload))
@@ -319,6 +324,15 @@ class Net(
      * подхватит номер при следующем открытии (takeServerIds).
      */
     private fun rememberServerId(op: OutboxOp, answer: JSONObject?) {
+        // «Личное»: номер — время сервера (по нему удаляют); local — номер сообщения на телефоне
+        if (op.kind == OpKind.SendMessage && op.target == ru.wishka.memory.data.PERSONAL_CHAT_ID.toLong()) {
+            val sentAt = answer?.optLong("sentAt") ?: return
+            val local = runCatching { JSONObject(op.payload).optLong("id") }.getOrDefault(0L)
+            if (sentAt <= 0 || local == 0L) return
+            val o = JSONObject().put("kind", op.kind.id).put("local", local).put("server", sentAt).put("key", op.key)
+            runCatching { cache.put(SENT + op.key, o.toString(), clock()) }
+            return
+        }
         if (op.kind != OpKind.CreatePost && op.kind != OpKind.CreateStory && op.kind != OpKind.CreateGroupPost && op.kind != OpKind.CreatePrism) return
         val id = answer?.optLong("id") ?: return
         if (id <= 0) return
@@ -335,10 +349,17 @@ class Net(
             o?.let { SentId(OpKind.of(it.optString("kind")) ?: return@let null, it.optLong("local"), it.optLong("server"), it.optString("key")) }
         }
         // Удалили на телефоне, пока оно уходило: дошло — удалить и на сервере
-        val (dropped, kept) = all.partition { cache.get(DROP + it.key) != null }
+        val (dropped, kept) = all.partition {
+            cache.get(DROP + it.key) != null || (it.kind == OpKind.SendMessage && cache.get(DROP_MESSAGE + it.localId) != null)
+        }
         for (d in dropped) {
             runCatching { cache.remove(DROP + d.key) }
-            val path = if (d.kind == OpKind.CreateStory) "/v1/stories/${d.serverId}" else "/v1/posts/${d.serverId}"
+            runCatching { cache.remove(DROP_MESSAGE + d.localId) }
+            val path = when (d.kind) {
+                OpKind.CreateStory -> "/v1/stories/${d.serverId}"
+                OpKind.SendMessage -> "/v1/chats/self/messages/${d.serverId}"
+                else -> "/v1/posts/${d.serverId}"
+            }
             queueCall("DELETE", path)
         }
         return kept
@@ -357,6 +378,20 @@ class Net(
             uploads.all().filter { it.owner == key }.forEach { uploads.remove(it.id) }
         }
     }
+
+    /**
+     * Сообщение «Личного» удалили, а его уже нет в очереди, но и времени сервера
+     * ещё нет (как раз уходит): удалить на сервере, когда оно придёт.
+     */
+    fun dropPersonalMessage(messageId: Long) {
+        runCatching { cache.put(DROP_MESSAGE + messageId, "1", clock()) }
+    }
+
+    /** Ключи очереди для ещё не ушедших сообщений «Личного» (все или одного). */
+    fun queuedPersonal(messageId: Long? = null): List<String> = outbox.all().filter { op ->
+        op.kind == OpKind.SendMessage && op.target == ru.wishka.memory.data.PERSONAL_CHAT_ID.toLong() &&
+            (messageId == null || runCatching { JSONObject(op.payload).optLong("id") }.getOrDefault(0L) == messageId)
+    }.map { it.key }
 
     /** Правка ещё не ушедшей записи: в очереди — уже новый текст и вложения. */
     fun updateQueuedPost(key: String, post: Post) {
@@ -402,6 +437,9 @@ class Net(
 
         /** Ключи кэша: удалено на телефоне, пока уходило. */
         const val DROP = "drop:"
+
+        /** Ключи кэша: сообщение «Личного» удалено, пока уходило (по номеру на телефоне). */
+        const val DROP_MESSAGE = "dropmsg:"
 
         /** Демо: встроенный сервер и кэш в памяти — для тестов и пока нет аккаунта. */
         fun demo(clock: () -> Long, me: () -> User, cache: OfflineCache = MemoryCache(), chunkSize: Int = TusClient.DEFAULT_CHUNK, tokens: KeyValueStore? = null, login: String = "demo"): Net =

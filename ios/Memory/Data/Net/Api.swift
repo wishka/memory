@@ -324,6 +324,26 @@ final class Api {
         return (highlights: hs, stories: list)
     }
 
+    /// Номер «Личного» на сервере (создаётся при первом обращении).
+    func personalChatId() async throws -> Int {
+        let o = try await sendJson("POST", "/v1/chats/self", [:], key: nil)
+        return Json.int(o, "id")
+    }
+
+    /// Сообщения «Личного» — JSON как есть (с полем device), новые сверху, страницами
+    /// по 100 (больше сервер не отдаёт). complete — дошли до самого старого.
+    func personalMessages(maxPages: Int = 30) async throws -> (items: [JSONObject], complete: Bool) {
+        var out: [JSONObject] = []
+        var cursor: String? = nil
+        for _ in 0..<maxPages {
+            let o = try await getJson("/v1/chats/self/messages", query(cursor, 100))
+            out += Json.objects(o, "items")
+            cursor = nextCursor(o)
+            if cursor == nil { return (items: out, complete: true) }
+        }
+        return (items: out, complete: false)
+    }
+
     /// Мои переписки на сервере (личные и группы) — JSON как есть.
     func chats() async throws -> [JSONObject] {
         let o = try await getJson("/v1/chats")

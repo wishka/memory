@@ -357,6 +357,28 @@ class Api(
         return hs to stories.values.toList()
     }
 
+    // ── «Личное» ─────────────────────────────────────────────────────
+
+    /** Номер «Личного» на сервере (заводится при первом обращении). */
+    suspend fun personalChatId(): Int = sendJson("POST", "/v1/chats/self", JSONObject(), null).optInt("id")
+
+    /**
+     * Сообщения «Личного» — JSON как есть (с полем device), новые сверху,
+     * все (страницами по 100), но не больше maxPages страниц. Второе — всё ли пришло.
+     */
+    suspend fun personalMessages(maxPages: Int = 30): Pair<List<JSONObject>, Boolean> {
+        val out = ArrayList<JSONObject>()
+        var cursor: String? = null
+        repeat(maxPages) {
+            val o = getJson("/v1/chats/self/messages", query(cursor, 100))
+            val arr = o.optJSONArray("items") ?: JSONArray()
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(out::add)
+            cursor = o.optString("next").ifEmpty { null }.takeUnless { o.isNull("next") }
+            if (cursor == null) return out to true
+        }
+        return out to false
+    }
+
     // ── Звонки и эфиры (LiveKit) ─────────────────────────────────────
 
     /** Куда подключаться: адрес LiveKit, комната и токен. */

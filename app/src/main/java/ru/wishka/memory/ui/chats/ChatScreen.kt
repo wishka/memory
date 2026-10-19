@@ -211,17 +211,18 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, chats: List<Chat>, blocked: Boolean
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { if (chat.isGroup) groupInfo = true else vm.openPerson(chat.peer.id) },
+                    .clickable { if (chat.isGroup) groupInfo = true else if (!chat.personal) vm.openPerson(chat.peer.id) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Avatar(chat.peer, size = 40.dp, showOnline = !chat.isGroup)
+                Avatar(chat.shown, size = 40.dp, showOnline = !chat.isGroup && !chat.personal)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(chat.peer.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
+                    Text(chat.shown.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
                     val typingNow = state.typingTitle(chat)
                     Text(
                         when {
                             typingNow != null -> typingNow
+                            chat.personal -> t("Заметки, ссылки и файлы — для себя")
                             chat.isGroup -> tf("Участников: %s", chat.group?.memberIds?.size ?: 0)
                             secretStatus(chat).isNotEmpty() -> secretStatus(chat)
                             chat.peer.online -> t("в сети")
@@ -233,7 +234,7 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, chats: List<Chat>, blocked: Boolean
                 }
             }
             // Звонок: голосом или видео (в группах — позже, вместе с групповыми звонками)
-            if (!blocked && !chat.isGroup && !chat.request) {
+            if (!blocked && !chat.isGroup && !chat.request && !chat.personal) {
                 Box(
                     modifier = Modifier.size(40.dp).clip(CircleShape).clickable { vm.startCall(chat.peer.id, video = false)?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } },
                     contentAlignment = Alignment.Center,
@@ -251,7 +252,7 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, chats: List<Chat>, blocked: Boolean
                 MemoryMenu(expanded = headerMenu, onDismiss = { headerMenu = false }) {
                     MenuRow(LineIcon.Image, t("Фон переписки")) { headerMenu = false; choosingBackdrop = true }
                     if (chat.isGroup) MenuRow(LineIcon.Groups, t("О группе")) { headerMenu = false; groupInfo = true }
-                    if (!chat.isGroup) MenuRow(LineIcon.Lock, if (chat.secret) t("Выключить шифрование") else t("Сквозное шифрование")) {
+                    if (!chat.isGroup && !chat.personal) MenuRow(LineIcon.Lock, if (chat.secret) t("Выключить шифрование") else t("Сквозное шифрование")) {
                         headerMenu = false
                         vm.setSecret(chat.id, !chat.secret)
                     }
@@ -290,12 +291,13 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, chats: List<Chat>, blocked: Boolean
             items(reversed, key = { it.id }) { message ->
                 Bubble(
                     message,
-                    peerName = chat.peer.name.substringBefore(' '),
+                    peerName = chat.shown.name.substringBefore(' '),
                     author = if (chat.isGroup && !message.fromMe) ru.wishka.memory.data.Demo.person(message.authorId) else null,
                     hidden = if (message.fromMe) null else state.hiddenReason(message.text, if (chat.isGroup) message.authorId else chat.peer.id, chat),
                     group = chat.isGroup,
                     onReply = { replyTo = vm.replyRef(chat.id, message) },
                     onForward = { forwarding = message },
+                    onSaveToPersonal = if (chat.personal) null else ({ vm.saveToPersonal(chat.id, message.id) }),
                     pinned = chat.pinnedId == message.id,
                     onPin = { vm.togglePin(chat.id, message.id) },
                     onQuote = { id ->
@@ -547,9 +549,9 @@ private fun ForwardDialog(chats: List<Chat>, onPick: (Chat) -> Unit, onDismiss: 
                             .padding(vertical = 8.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Avatar(c.peer, size = 40.dp)
+                        Avatar(c.shown, size = 40.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text(c.peer.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
+                        Text(c.shown.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
                     }
                 }
             }
@@ -573,6 +575,8 @@ private fun Bubble(
     peerName: String,
     onReply: () -> Unit,
     onForward: () -> Unit,
+    /** «В Личное» — копия себе; null — не показывать (уже в «Личном»). */
+    onSaveToPersonal: (() -> Unit)? = null,
     pinned: Boolean,
     onPin: () -> Unit,
     onQuote: (Long) -> Unit,
@@ -736,6 +740,10 @@ private fun Bubble(
                 MenuRow(LineIcon.Forward, t("Переслать")) {
                     menu = false
                     onForward()
+                }
+                if (onSaveToPersonal != null) MenuRow(LineIcon.Bookmark, t("В Личное")) {
+                    menu = false
+                    onSaveToPersonal()
                 }
                 MenuRow(LineIcon.Pushpin, if (pinned) t("Открепить") else t("Закрепить")) {
                     menu = false

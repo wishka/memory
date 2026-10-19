@@ -853,6 +853,26 @@ paths:
       responses:
         "200": { description: "{items: [{id, owner, title, stories, cover, storyList: [Story]}]}" }
         "403": { description: Закрытый профиль }
+  /v1/chats/self:
+    post:
+      summary: «Личное» — переписка с самим собой (заводится при первом обращении); видна со всех своих телефонов
+      responses: { "200": { description: "Chat (kind: self)" } }
+  /v1/chats/self/messages:
+    get:
+      summary: Сообщения «Личного» (как /v1/chats/{id}/messages)
+      responses: { "200": { description: "{items: [Message], next}" } }
+    post:
+      summary: Записать в «Личное»; поле device — какой телефон (он не получит это сообщение по живому каналу)
+      responses: { "201": { description: Message } }
+    delete:
+      summary: Очистить «Личное» (событие chat_cleared — своим телефонам)
+      responses: { "204": { description: Очищено } }
+  /v1/chats/self/messages/{sentAt}:
+    delete:
+      summary: Удалить сообщение «Личного» по времени сервера (событие message_deleted — своим телефонам)
+      parameters:
+        - { name: sentAt, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses: { "204": { description: Удалено } }
   /v1/calls:
     post:
       summary: Позвонить — сервер звонит собеседнику (событие call и пуш), звонящему — комната LiveKit

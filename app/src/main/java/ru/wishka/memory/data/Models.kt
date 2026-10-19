@@ -269,13 +269,21 @@ data class Chat(
     val request: Boolean = false,
     /** Кто сейчас печатает (в группе — несколько). */
     val typingIds: Set<Int> = emptySet(),
+    /** «Личное» — переписка с самим собой: заметки, ссылки, пересланное себе. */
+    val personal: Boolean = false,
 ) {
     val pinned: Message? get() = pinnedId?.let { id -> messages.firstOrNull { it.id == id } }
+
+    /** Кого показывать в заголовке и списке: у «Личного» — его название, а не своё имя. */
+    val shown: User get() = if (personal) peer.copy(name = t("Личное"), avatar = "", online = false) else peer
 
     val isGroup: Boolean get() = group != null
 
     val last: Message? get() = messages.lastOrNull()
 }
+
+/** Номер «Личного» на телефоне (на сервере у него свой — телефон его не хранит, сервер знает по /v1/chats/self). */
+const val PERSONAL_CHAT_ID = 2_100_000_001
 
 /** «5 мин», «2 ч», «вчера», «3 дн» — время записи в ленте. */
 fun agoTitle(minutes: Int): String = when {

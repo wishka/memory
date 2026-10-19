@@ -101,10 +101,10 @@ struct RecapScreen: View {
         .glassActions(
             $choosingChat, title: t("Отправить в чат"), cancel: true,
             actions: model.state.chatList.map { chat in
-                GlassAction(icon: .chats, title: chat.peer.name) {
+                GlassAction(icon: .chats, title: chat.shown.name) {
                     if let image = RecapImage.attachment(recap, me: model.state.me) {
                         model.send(chat.id, tf("Мои итоги: %s", recap.title), attachments: [image])
-                        show(tf("Отправлено: %s", chat.peer.name))
+                        show(tf("Отправлено: %s", chat.shown.name))
                     }
                 }
             }

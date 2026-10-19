@@ -135,6 +135,7 @@ struct RepostSheet: View {
                 }
                 HStack(spacing: 10) {
                     GhostButton(title: t("В чат")) { model.openSendToChat(post.id) }
+                    GhostButton(title: t("В Личное")) { model.savePostToPersonal(post.id) }
                     Spacer()
                     GlowButton(title: t("Опубликовать")) { error = model.repost(post.id, text) }
                 }
@@ -164,8 +165,8 @@ struct SendToChatSheet: View {
     var body: some View {
         let state = model.state
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let chats = state.chatList.filter {
-            !state.isBlocked($0.peer.id) && (needle.isEmpty || $0.peer.name.lowercased().contains(needle))
+        let chats = state.chatList.filter { c in
+            !state.isBlocked(c.peer.id) && (needle.isEmpty || c.shown.name.lowercased().contains(needle))
         }
         VStack(alignment: .leading, spacing: 10) {
             Text(t("Отправить в чат").uppercased())
@@ -189,8 +190,8 @@ struct SendToChatSheet: View {
                     ForEach(chats) { chat in
                         Button { model.sendPostToChat(post.id, chat.id, text) } label: {
                             HStack(spacing: 12) {
-                                Avatar(user: chat.peer, size: 40)
-                                Text(chat.peer.name).textStyle(.title).lineLimit(1)
+                                Avatar(user: chat.shown, size: 40)
+                                Text(chat.shown.name).textStyle(.title).lineLimit(1)
                                 Spacer(minLength: 0)
                                 Glyph(kind: .send, color: Palette.lilac, size: 20)
                             }
@@ -199,7 +200,7 @@ struct SendToChatSheet: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(tf("Отправить: %s", chat.peer.name))
+                        .accessibilityLabel(tf("Отправить: %s", chat.shown.name))
                     }
                 }
             }

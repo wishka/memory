@@ -440,8 +440,25 @@ struct Chat: Identifiable, Equatable, Codable {
     var requestFlag: Bool? = nil
     /// Кто сейчас печатает (в группе — несколько). Снаружи — typingIds.
     var typingIdsSet: Set<Int>? = nil
+    /// «Личное» — переписка с самим собой. Необязательное — для старых сохранений; снаружи — personal.
+    var personalFlag: Bool? = nil
 
     var isGroup: Bool { group != nil }
+
+    var personal: Bool {
+        get { personalFlag ?? false }
+        set { personalFlag = newValue ? true : nil }
+    }
+
+    /// Как переписка выглядит в списке и шапке: «Личное» — со своим названием.
+    var shown: User {
+        if !personal { return peer }
+        var u = peer
+        u.name = t("Личное")
+        u.avatar = ""
+        u.online = false
+        return u
+    }
 
     var request: Bool {
         get { requestFlag ?? false }
@@ -481,6 +498,9 @@ struct Chat: Identifiable, Equatable, Codable {
     var last: Message? { messages.last }
     var pinned: Message? { pinnedId.flatMap { id in messages.first { $0.id == id } } }
 }
+
+/// Номер «Личного» на телефоне — тот же, что у Android.
+let personalChatId = 2_100_000_001
 
 /// Групповая переписка: название, участники (с автором), админы. Создатель
 /// (ownerId) — всегда админ; админы меняют название и состав. То же — ChatGroup в Models.kt.

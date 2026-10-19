@@ -492,11 +492,28 @@ class Core(
             path == "/v1/chats" && r.method == "GET" -> myChats(me)
             path == "/v1/chats" && r.method == "POST" -> idempotent(me, r) { createGroup(me, r) }
             path == "/v1/chats/direct" && r.method == "POST" -> direct(me, r)
+            // «Личное» — переписка с самим собой: одна на человека, видна со всех его телефонов
+            path == "/v1/chats/self" && r.method == "POST" -> json(chatJson(selfChat(me), me))
+            path == "/v1/chats/self/messages" && r.method == "DELETE" -> {
+                val c = selfChat(me)
+                store.clearMessages(c.id)
+                hub.send(me, JSONObject().put("type", "chat_cleared").put("chat", c.id).toString())
+                empty()
+            }
+            p.size == 5 && p[1] == "chats" && p[2] == "self" && p[3] == "messages" && r.method == "DELETE" -> {
+                val c = selfChat(me)
+                val sentAt = p[4].toLongOrNull() ?: return error(404, "Нет")
+                store.messageAt(c.id, me, sentAt)?.let { m ->
+                    store.deleteMessage(m.id)
+                    hub.send(me, JSONObject().put("type", "message_deleted").put("chat", c.id).put("sentAt", sentAt).toString())
+                }
+                empty()
+            }
             p.size == 3 && p[1] == "chats" && r.method == "PATCH" -> renameGroup(me, p[2].toIntOrNull(), r)
             p.size == 5 && p[1] == "chats" && (p[3] == "members" || p[3] == "admins") ->
                 membership(me, p[2].toIntOrNull(), p[3], p[4].toIntOrNull(), r.method)
             p.size == 4 && p[1] == "chats" && p[3] == "messages" -> {
-                val chat = p[2].toIntOrNull() ?: return error(404, "Нет")
+                val chat = (if (p[2] == "self") selfChat(me).id else p[2].toIntOrNull()) ?: return error(404, "Нет")
                 if (r.method == "POST") idempotent(me, r) { sendMessage(me, chat, r) } else chatPage(me, chat, r)
             }
             p.size == 4 && p[1] == "chats" && p[3] == "read" && r.method == "POST" -> {
@@ -895,6 +912,15 @@ class Core(
         }
     }
 
+    /** «Личное»: найти или завести (номер — из того же ряда, что у личных переписок). */
+    private fun selfChat(me: Int): ChatRow = synchronized(lock) {
+        store.chatsOf(me).firstOrNull { it.kind == "self" }?.let { return it }
+        var id: Int
+        do { id = 1_500_000_000 + java.util.concurrent.ThreadLocalRandom.current().nextInt(600_000_000) } while (store.chat(id) != null)
+        store.createChat(ChatRow(id, "self", "", me, clock()), listOf(MemberRow(id, me, true, true)))
+        store.chat(id)!!
+    }
+
     private fun renameGroup(me: Int, chatId: Int?, r: Req): Resp {
         val chat = chatId?.let(store::chat) ?: return error(404, "Нет такой группы")
         if (chat.direct) return error(400, "Это не группа")
@@ -979,8 +1005,20 @@ class Core(
         if (!body.has("text")) body.put("text", "")
         // Ответил — значит, принял переписку
         if (!mine.accepted) store.saveMember(mine.copy(accepted = true))
-        val row = store.addMessage(chat.id, me, clock(), body.toString())
+        // Время сервера в переписке не повторяется: по нему находят сообщение (удалить в «Личном», жалоба)
+        val sentAt = synchronized(lastSentAt) {
+            val t = maxOf(clock(), (lastSentAt[chat.id] ?: 0) + 1)
+            lastSentAt[chat.id] = t
+            if (lastSentAt.size > 50_000) lastSentAt.clear()
+            t
+        }
+        val row = store.addMessage(chat.id, me, sentAt, body.toString())
         val event = JSONObject().put("type", "message").put("chat", chat.id)
+        if (chat.kind == "self") {
+            // Свои телефоны (и этот — он узнает своё по полю device); пушей нет
+            hub.send(me, JSONObject(event.toString()).put("message", messageJson(row, me)).toString())
+            return json(messageJson(row, me), 201)
+        }
         // Тем, кто заблокировал автора (общая группа), — ни события, ни пуша
         val to = ms.filter { it.userId != me && !store.blockedEither(me, it.userId) }
         to.forEach { m -> hub.send(m.userId, JSONObject(event.toString()).put("message", messageJson(row, m.userId)).toString()) }
@@ -1158,6 +1196,7 @@ class Core(
     }
 
     private val calls = ConcurrentHashMap<Long, CallRow>()
+    private val lastSentAt = HashMap<Int, Long>()
     /** Номера звонков, эфиров и их комментариев: от времени запуска — после перезапуска не повторяются. */
     private val callSeq = java.util.concurrent.atomic.AtomicLong(clock() * 1000)
 
