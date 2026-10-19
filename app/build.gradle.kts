@@ -182,5 +182,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     // Настоящий org.json для юнит-тестов: в android.jar он пустой («not mocked»)
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20260814")
 }
