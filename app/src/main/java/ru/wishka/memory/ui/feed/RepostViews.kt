@@ -143,6 +143,7 @@ fun RepostSheet(vm: AppViewModel, post: Post) {
             error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp)) }
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 GhostButton(t("В чат"), onClick = { vm.openSendToChat(post.id) })
+                GhostButton(t("В Личное"), onClick = { vm.savePostToPersonal(post.id) })
                 Spacer(Modifier.weight(1f))
                 GlowButton(t("Опубликовать"), onClick = { error = vm.repost(post.id, text) })
             }
@@ -158,7 +159,7 @@ fun SendToChatSheet(vm: AppViewModel, state: UiState, post: Post) {
     var text by rememberSaveable(post.id) { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     val needle = query.trim().lowercase()
-    val chats = state.chatList.filter { !state.isBlocked(it.peer.id) && (needle.isEmpty() || it.peer.name.lowercase().contains(needle)) }
+    val chats = state.chatList.filter { !state.isBlocked(it.peer.id) && (needle.isEmpty() || it.shown.name.lowercase().contains(needle)) }
     ModalBottomSheet(onDismissRequest = vm::closeRepost, sheetState = sheet, containerColor = Palette.Night, contentColor = Palette.Ink) {
         Column(
             Modifier.navigationBarsPadding().imePadding().padding(bottom = 12.dp),
@@ -181,13 +182,13 @@ fun SendToChatSheet(vm: AppViewModel, state: UiState, post: Post) {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable(onClickLabel = tf("Отправить: %s", chat.peer.name), role = Role.Button) { vm.sendPostToChat(post.id, chat.id, text) }
+                            .clickable(onClickLabel = tf("Отправить: %s", chat.shown.name), role = Role.Button) { vm.sendPostToChat(post.id, chat.id, text) }
                             .padding(horizontal = 20.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Avatar(chat.peer, size = 40.dp)
+                        Avatar(chat.shown, size = 40.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text(chat.peer.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink, modifier = Modifier.weight(1f))
+                        Text(chat.shown.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink, modifier = Modifier.weight(1f))
                         Glyph(LineIcon.Send, Palette.Lilac, size = 20.dp)
                     }
                 }

@@ -743,7 +743,7 @@ private fun NotificationsPage(vm: AppViewModel, state: UiState) {
                     }
                     mutedChats.forEachIndexed { i, c ->
                         if (i > 0 || mutedGroups.isNotEmpty()) Divider()
-                        MutedRow(c.peer.name, t("Переписка")) { vm.toggleChatMute(c.id) }
+                        MutedRow(c.shown.name, t("Переписка")) { vm.toggleChatMute(c.id) }
                     }
                 }
             }

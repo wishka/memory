@@ -175,3 +175,71 @@ final class Round27Tests: XCTestCase {
         XCTAssertNil(net.outbox.get(key))
     }
 }
+
+/// Раунд 29: «Личное» — переписка с самим собой. Без сервера. Те же проверки, что Round29Test на Android.
+final class Round29Tests: XCTestCase {
+    private var clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+        clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    private func makeVM() -> AppModel {
+        let clock = self.clock
+        let model = AppModel(clock: { clock.now }, demoReplies: false)
+        model.setAccount(username: "anna", displayName: "Анна")
+        return model
+    }
+
+    private func personal(_ vm: AppModel) throws -> Chat {
+        let list = vm.state.chats.filter { $0.personal }
+        XCTAssertEqual(1, list.count)
+        return try XCTUnwrap(list.first)
+    }
+
+    func testEveryoneHasPersonal() throws {
+        let vm = makeVM()
+        let p = try personal(vm)
+        XCTAssertEqual(personalChatId, p.id)
+        XCTAssertEqual("Личное", p.shown.name)
+        // Повторно — не удваивается
+        vm.ensurePersonal()
+        XCTAssertEqual(1, vm.state.chats.filter { $0.personal }.count)
+        // Удалить нельзя — только очистить
+        vm.send(personalChatId, "купить хлеб")
+        vm.deleteChat(personalChatId)
+        XCTAssertTrue(try personal(vm).messages.isEmpty)
+        XCTAssertEqual(1, vm.state.chats.filter { $0.personal }.count)
+    }
+
+    func testSaveMessageAndPostToPersonal() throws {
+        let vm = makeVM()
+        let chat = try XCTUnwrap(vm.state.chats.first { !$0.personal && !$0.isGroup && !$0.messages.isEmpty })
+        let msg = try XCTUnwrap(chat.messages.first)
+        vm.saveToPersonal(chat.id, msg.id)
+        let saved = try XCTUnwrap(try personal(vm).messages.last)
+        XCTAssertEqual(msg.text, saved.text)
+        XCTAssertTrue(saved.fromMe)
+        XCTAssertNotNil(saved.forwardedFrom)
+        // Переписка не открылась — только подсказка
+        XCTAssertNil(vm.state.openChatId)
+        XCTAssertEqual("Сохранено в «Личное»", vm.state.notice)
+        let post = try XCTUnwrap(vm.state.posts.first)
+        vm.savePostToPersonal(post.id)
+        XCTAssertEqual(post.id, try personal(vm).messages.last?.post?.postId)
+    }
+
+    func testPersonalSurvivesSaving() throws {
+        let vm = makeVM()
+        vm.send(personalChatId, "заметка")
+        let data = try JSONEncoder().encode(vm.snapshot())
+        let snap = try JSONDecoder().decode(Snapshot.self, from: data)
+        let back = makeVM()
+        back.restore(snap)
+        XCTAssertEqual(1, back.state.chats.filter { $0.personal }.count)
+        XCTAssertEqual("заметка", try personal(back).messages.last?.text)
+    }
+}

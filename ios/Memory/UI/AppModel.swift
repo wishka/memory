@@ -1845,7 +1845,12 @@ final class AppModel {
         guard let post = state.findPost(postId) else { return }
         Telemetry.track(.linkShared)
         let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
-        append(chatId, Message(id: newId(), fromMe: true, text: clean, time: Self.now(), post: postRef(post)))
+        let m = Message(id: newId(), fromMe: true, text: clean, time: Self.now(), post: postRef(post))
+        if chatId == personalChatId {
+            keepPersonal(m)
+        } else {
+            append(chatId, m)
+        }
         state.sharingPostId = nil
     }
 
@@ -3109,6 +3114,8 @@ final class AppModel {
         refreshNetCounters()
         kickNet()
         attachments.filter(\.isGif).forEach(rememberGif)
+        // «Личное» — себе: никто не отвечает и не голосует
+        if chatId == personalChatId { return }
         // Опрос в переписке: собеседник отвечает голосом через пару секунд
         if let built {
             later(4, 12) { model in
@@ -3139,6 +3146,7 @@ final class AppModel {
     /// на этом телефоне оба варианта убирают сообщение из переписки; с
     /// сервером «у всех» уйдёт собеседнику командой удаления.
     func deleteMessage(_ chatId: Int, _ messageId: Int64, forEveryone: Bool) {
+        deletePersonalOnServer(chatId, messageId)
         state.chats = state.chats.map { chat in
             var c = chat
             if c.id == chatId {
@@ -3149,6 +3157,23 @@ final class AppModel {
             return c
         }
         if forEveryone { deletedForEveryone.insert(messageId) }
+    }
+
+    /// «Личное»: удалить и на сервере — со всех своих телефонов.
+    private func deletePersonalOnServer(_ chatId: Int, _ messageId: Int64) {
+        if chatId != personalChatId || !serverMode { return }
+        let chat = state.chats.first { $0.id == chatId }
+        guard let m = chat?.messages.first(where: { $0.id == messageId }) else { return }
+        if m.sentAt > 0 {
+            net.queueCall("DELETE", "/v1/chats/self/messages/\(m.sentAt)")
+        } else {
+            // Ещё не ушло — снять из очереди (а если как раз уходит — удалить, когда придёт время сервера)
+            let keys = net.queuedPersonal(m.id)
+            for key in keys { net.discard(key) }
+            if keys.isEmpty { net.dropPersonalMessage(m.id) }
+        }
+        refreshNetCounters()
+        kickNet()
     }
 
     /// Закрепить сообщение вверху переписки; повторно — открепить. Закреплённое одно.
@@ -3188,10 +3213,19 @@ final class AppModel {
             c.pinnedId = nil
             c.unread = 0
         }
+        if chatId == personalChatId && serverMode {
+            for key in net.queuedPersonal() { net.discard(key) }
+            net.queueCall("DELETE", "/v1/chats/self/messages", coalesce: "personal-clear")
+            kickNet()
+        }
     }
 
-    /// Удалить переписку целиком; открытая — закрывается.
+    /// Удалить переписку целиком; открытая — закрывается. «Личное» не удаляется — только очищается.
     func deleteChat(_ chatId: Int) {
+        if chatId == personalChatId {
+            clearHistory(chatId)
+            return
+        }
         state.chats.removeAll { $0.id == chatId }
         if state.openChatId == chatId { state.openChatId = nil }
         if state.returnToChatId == chatId { state.returnToChatId = nil }
@@ -3218,15 +3252,165 @@ final class AppModel {
         guard let from = state.chats.first(where: { $0.id == fromChatId }),
               let original = from.messages.first(where: { $0.id == messageId }),
               state.chats.contains(where: { $0.id == toChatId }) else { return }
-        let author = original.forwardedFrom ?? (original.fromMe ? state.me.name : from.peer.name)
+        let copy = forwardedCopy(from, original)
+        if toChatId == personalChatId {
+            keepPersonal(copy)
+        } else {
+            append(toChatId, copy)
+        }
+        openChat(toChatId)
+    }
+
+    /// Пересланная копия сообщения: от вашего имени, с пометкой, чьё оно было.
+    private func forwardedCopy(_ from: Chat, _ original: Message) -> Message {
+        let author = original.forwardedFrom ?? (original.fromMe ? state.me.name : from.shown.name)
         // Пересланный опрос — новый, с чистыми голосами; место — как есть
         let poll = original.poll.map { $0.fresh(id: newId()) }
-        append(toChatId, Message(
+        var m = Message(
             id: newId(), fromMe: true, text: original.text, time: Self.now(),
             attachments: original.attachments, forwardedFrom: author,
             poll: poll, place: original.place, product: original.product
-        ))
-        openChat(toChatId)
+        )
+        m.post = original.post
+        return m
+    }
+
+    // MARK: - «Личное»
+
+    /// «Личное» есть у каждого: переписка с самим собой (заметки, пересланное себе).
+    func ensurePersonal() {
+        if state.chats.contains(where: { $0.personal }) { return }
+        var chat = Chat(id: personalChatId, peer: state.me, messages: [])
+        chat.personal = true
+        state.chats.insert(chat, at: 0)
+    }
+
+    /// Сообщение — в «Личное»: на этом телефоне сразу, на сервер — через очередь (со всех телефонов).
+    private func keepPersonal(_ m: Message) {
+        ensurePersonal()
+        var msg = personalCopy(m, id: m.id)
+        msg.pending = serverMode
+        append(personalChatId, msg)
+        if serverMode {
+            net.queueMessage(personalChatId, msg)
+            refreshNetCounters()
+            kickNet()
+        }
+    }
+
+    /// Своё сообщение для «Личного»: от меня, с этим номером.
+    private func personalCopy(_ m: Message, id: Int64) -> Message {
+        var x = Message(
+            id: id, fromMe: true, text: m.text, time: m.time,
+            attachments: m.attachments, replyTo: m.replyTo, forwardedFrom: m.forwardedFrom,
+            poll: m.poll, place: m.place, product: m.product
+        )
+        x.story = m.story
+        x.post = m.post
+        x.call = m.call
+        x.sentAt = m.sentAt
+        x.delivered = m.delivered
+        return x
+    }
+
+    /// «В Личное» из меню сообщения: копия остаётся у вас, переписка не открывается.
+    func saveToPersonal(_ fromChatId: Int, _ messageId: Int64) {
+        guard let from = state.chats.first(where: { $0.id == fromChatId }),
+              let original = from.messages.first(where: { $0.id == messageId }) else { return }
+        keepPersonal(forwardedCopy(from, original))
+        state.notice = t("Сохранено в «Личное»")
+    }
+
+    /// «В Личное» из меню записи — карточкой.
+    func savePostToPersonal(_ postId: Int64) {
+        guard let post = state.findPost(postId) else { return }
+        keepPersonal(Message(id: newId(), fromMe: true, text: "", time: Self.now(), post: postRef(post)))
+        var s = state
+        s.notice = t("Сохранено в «Личное»")
+        s.sharingPostId = nil
+        s.repostingPostId = nil
+        state = s
+    }
+
+    /// Номер «Личного» на сервере: по нему узнаются события живого канала.
+    @ObservationIgnored private var personalServerId = 0
+
+    /// «Личное» с сервера: записанное на других телефонах — сюда, удалённое
+    /// там — отсюда (в пределах последних сообщений). Свои ещё не ушедшие — остаются.
+    @MainActor func syncPersonal() async throws {
+        let n = net
+        if !serverMode || !n.session.signedIn { return }
+        // Что уже было здесь до запроса: новее — пришло, пока шёл запрос, его не трогаем
+        let before = state.chats.first { $0.personal }
+        let knownBefore: Int64 = before?.messages.map(\.sentAt).max() ?? Int64.min
+        personalServerId = try await n.api.personalChatId()
+        let page = try await n.api.personalMessages()
+        let items: [JSONObject] = page.items
+        ensurePersonal()
+        let c = ApiCodec(me: state.me)
+        let device = n.session.deviceId ?? ""
+        guard let chat0 = state.chats.first(where: { $0.personal }) else { return }
+        let hasPending = chat0.messages.contains { $0.pending }
+        var fresh: [Message] = []
+        for o in items {
+            // Своё с этого телефона, пока ещё «отправляется», — уже есть здесь
+            if hasPending && Json.string(o, "device") == device { continue }
+            if let m = c.messageOf(o) { fresh.append(m) }
+        }
+        let serverTimes = Set(items.map { Json.long($0, "sentAt") })
+        let oldest: Int64 = page.complete ? Int64.min : (serverTimes.min() ?? Int64.min)
+        let known = Set(chat0.messages.map(\.sentAt).filter { $0 > 0 })
+        var added: [Message] = []
+        for m in fresh where !known.contains(m.sentAt) {
+            var x = personalCopy(m, id: newId())
+            x.pending = false
+            x.delivered = true
+            added.append(x)
+        }
+        updateChat(personalChatId) { chat in
+            let have = Set(chat.messages.map(\.sentAt))
+            // Удалили на другом телефоне: ушедшее, в пределах страницы, а на сервере его нет
+            let kept: [Message] = chat.messages.filter { m in
+                m.sentAt <= 0 || m.sentAt < oldest || m.sentAt > knownBefore || serverTimes.contains(m.sentAt)
+            }
+            let all: [Message] = kept + added.filter { !have.contains($0.sentAt) }
+            chat.messages = all.sorted { AppModel.personalOrder($0) < AppModel.personalOrder($1) }
+        }
+        for m in added { fetchMessageMedia(personalChatId, m) }
+    }
+
+    /// Порядок в «Личном»: по времени сервера; ещё не ушедшие — в конце.
+    private static func personalOrder(_ m: Message) -> Int64 { m.sentAt > 0 ? m.sentAt : Int64.max }
+
+    /// События «Личного» с других своих телефонов.
+    private func onPersonalEvent(_ ev: RtEvent) {
+        switch ev {
+        case .newMessage(_, let json):
+            // Своё же, отправленное с этого телефона, — уже здесь
+            if Json.string(json, "device") == (net.session.deviceId ?? "") { return }
+            guard let m = ApiCodec(me: state.me).messageOf(json) else { return }
+            ensurePersonal()
+            let chat = state.chats.first { $0.personal }
+            if m.sentAt > 0, chat?.messages.contains(where: { $0.sentAt == m.sentAt }) == true { return }
+            var incoming = personalCopy(m, id: newId())
+            incoming.pending = false
+            incoming.delivered = true
+            append(personalChatId, incoming)
+            fetchMessageMedia(personalChatId, incoming)
+        case .messageDeleted(_, let sentAt):
+            updateChat(personalChatId) { c in
+                let gone = Set(c.messages.filter { $0.sentAt == sentAt }.map(\.id))
+                c.messages.removeAll { gone.contains($0.id) }
+                if let pin = c.pinnedId, gone.contains(pin) { c.pinnedId = nil }
+            }
+        case .chatCleared:
+            updateChat(personalChatId) { c in
+                c.messages = []
+                c.pinnedId = nil
+            }
+        default:
+            break
+        }
     }
 
     /// Какие сообщения удалены «у всех» — для будущей отправки на сервер.
@@ -3409,6 +3593,7 @@ final class AppModel {
 
     /// Печатаю в переписке: собеседникам — «печатает…» (не чаще раза в 3 секунды).
     func typing(_ chatId: Int) {
+        if chatId == personalChatId { return }
         let now = nowMs()
         let last: Int64 = typingSentAt[chatId] ?? 0
         if now - last < 3_000 { return }
@@ -3419,8 +3604,8 @@ final class AppModel {
     /// Открыл переписку — «прочитано» до последнего пришедшего.
     private func sendRead(_ chatId: Int) {
         guard let chat = state.chats.first(where: { $0.id == chatId }) else { return }
-        // Запрос ещё не принят — человек не должен знать, что прочитали
-        if chat.request { return }
+        // Запрос ещё не принят — человек не должен знать, что прочитали; в «Личном» читать некому
+        if chat.request || chat.personal { return }
         let times: [Int64] = chat.messages.filter { !$0.fromMe }.map(\.sentAt)
         let upTo: Int64 = times.max() ?? 0
         if upTo <= 0 { return }
@@ -3436,6 +3621,11 @@ final class AppModel {
 
     /// Событие живого канала: сообщение, «печатает», «прочитано», состав группы.
     func onRealtime(_ ev: RtEvent) {
+        // «Личное» — свои телефоны: отдельно (своё сообщение обычной переписке не нужно)
+        if personalServerId != 0 && ev.chatId == personalServerId {
+            onPersonalEvent(ev)
+            return
+        }
         // Свой номер на сервере — это «я»
         switch ev {
         case .newMessage(let chatId, let message):
@@ -3460,6 +3650,8 @@ final class AppModel {
             onFollowEvent(Directory.local(rawId), followState)
         case .newComment(let postId, let json):
             receiveComment(postId, json)
+        case .messageDeleted, .chatCleared:
+            break
         }
     }
 
@@ -3879,6 +4071,7 @@ final class AppModel {
         kickNet()
         if n.demo == nil {
             try? await syncChats()
+            try? await syncPersonal()
             try? await syncFollows()
             try? await syncStories()
             if (try? await syncMyHighlights()) != nil { pushHighlights() }
@@ -3912,6 +4105,11 @@ final class AppModel {
         for o in items {
             let chatId = Json.int(o, "id")
             if chatId == 0 { continue }
+            // «Личное» — своё, его сверяет syncPersonal
+            if Json.string(o, "kind") == "self" {
+                personalServerId = chatId
+                continue
+            }
             if !state.chats.contains(where: { $0.id == chatId }) {
                 guard let chat = await serverChat(n, o, chatId) else { continue }
                 state.chats.insert(chat, at: 0)
@@ -4442,13 +4640,28 @@ final class AppModel {
         var stories: [Int64: Int64] = [:]
         var groupPosts: [Int64: Int64] = [:]
         var prisms: [Int64: Int64] = [:]
+        var personalSent: [Int64: Int64] = [:]
         for item in sent {
             switch item.kind {
             case .createPost: posts[item.localId] = item.serverId
             case .createStory: stories[item.localId] = item.serverId
             case .createGroupPost: groupPosts[item.localId] = item.serverId
             case .createPrism: prisms[item.localId] = item.serverId
+            case .sendMessage: personalSent[item.localId] = item.serverId
             default: break
+            }
+        }
+        // «Личное»: время сервера — по нему удаление со всех своих телефонов
+        if !personalSent.isEmpty {
+            updateChat(personalChatId) { c in
+                c.messages = c.messages.map { m -> Message in
+                    guard let at = personalSent[m.id] else { return m }
+                    var x = m
+                    x.sentAt = at
+                    x.pending = false
+                    x.delivered = true
+                    return x
+                }
             }
         }
         serverStoryIds.formUnion(stories.values)
@@ -5695,6 +5908,7 @@ final class AppModel {
         me.interests = info.interests
         me.avatar = info.avatar
         applyMe(me)
+        ensurePersonal()
     }
 
     /// После выхода состояние сбрасывается: следующий вошедший не увидит чужие черновики и переписку.
@@ -6708,6 +6922,7 @@ final class AppModel {
         s.applyMe(s.me)
         state = s
         refreshPlan()
+        ensurePersonal()
     }
 
     private static func toggled(_ post: Post, _ postId: Int64) -> Post {

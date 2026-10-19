@@ -403,8 +403,15 @@ final class Net {
         case .sendMessage:
             guard let o = Json.parse(op.payload), var m = c.messageOf(o) else { throw NetError(.badData, message: "payload") }
             m.attachments = withRemote(m.attachments, remote)
+            var body = c.messageJson(m)
+            if op.target == Int64(personalChatId) {
+                // «Личное»: сервер сам знает, какая это переписка; device — чтобы этот телефон
+                // не получил своё же сообщение второй раз по живому каналу
+                body["device"] = session.deviceId ?? ""
+                return try await api.send("POST", "/v1/chats/self/messages", body: body, key: op.key)
+            }
             // Ответ сервера как есть: с номером и sentAt
-            return try await api.sendRaw(Int(op.target), c.messageJson(m), key: op.key)
+            return try await api.sendRaw(Int(op.target), body, key: op.key)
         case .createStory:
             guard let o = Json.parse(op.payload) else { throw NetError(.badData, message: "payload") }
             let story = c.storyOf(o)
@@ -503,6 +510,11 @@ final class Net {
     /// отправка могла пройти в фоне (BackgroundNet), без экрана, и приложение
     /// подхватит номер при следующем открытии (takeServerIds).
     private func rememberServerId(_ op: OutboxOp, _ answer: JSONObject?) {
+        // «Личное»: номер — время сервера (по нему удаляют); local — номер сообщения на телефоне
+        if op.kind == .sendMessage && op.target == Int64(personalChatId) {
+            rememberPersonalSent(op, answer)
+            return
+        }
         let kinds: [OpKind] = [.createPost, .createStory, .createGroupPost, .createPrism]
         if !kinds.contains(op.kind) { return }
         guard let answer else { return }
@@ -514,6 +526,31 @@ final class Net {
         o["server"] = id
         o["key"] = op.key
         cache.put(Self.sentPrefix + op.key, Json.string(o), at: clock())
+    }
+
+    private func rememberPersonalSent(_ op: OutboxOp, _ answer: JSONObject?) {
+        guard let answer else { return }
+        let sentAt = Json.long(answer, "sentAt")
+        let local: Int64 = Json.parse(op.payload).map { Json.long($0, "id") } ?? 0
+        if sentAt <= 0 || local == 0 { return }
+        var o: JSONObject = [:]
+        o["kind"] = op.kind.rawValue
+        o["local"] = local
+        o["server"] = sentAt
+        o["key"] = op.key
+        cache.put(Self.sentPrefix + op.key, Json.string(o), at: clock())
+    }
+
+    /// Ключи очереди сообщений «Личного»: все или одного сообщения (по его номеру на телефоне).
+    func queuedPersonal(_ messageId: Int64? = nil) -> [String] {
+        let target = Int64(personalChatId)
+        let ops: [OutboxOp] = outbox.all().filter { op in
+            guard op.kind == .sendMessage, op.target == target else { return false }
+            guard let messageId else { return true }
+            let id: Int64 = Json.parse(op.payload).map { Json.long($0, "id") } ?? 0
+            return id == messageId
+        }
+        return ops.map(\.key)
     }
 
     /// Отправленные записи и истории (номер на телефоне → номер сервера). Забираются один раз.
@@ -530,19 +567,38 @@ final class Net {
         // Удалили на телефоне, пока оно уходило: дошло — удалить и на сервере
         var kept: [SentId] = []
         for item in out {
-            if cache.get(Self.dropPrefix + item.key) == nil {
+            let dropKey = Self.dropPrefix + item.key
+            let messageKey = Self.dropMessagePrefix + String(item.localId)
+            let byKey = cache.get(dropKey) != nil
+            let byMessage = item.kind == .sendMessage && cache.get(messageKey) != nil
+            if !byKey && !byMessage {
                 kept.append(item)
                 continue
             }
-            cache.remove(Self.dropPrefix + item.key)
-            let what = item.kind == .createStory ? "stories" : "posts"
-            queueCall("DELETE", "/v1/\(what)/\(item.serverId)")
+            cache.remove(dropKey)
+            if item.kind == .sendMessage { cache.remove(messageKey) }
+            let path: String
+            switch item.kind {
+            case .createStory: path = "/v1/stories/\(item.serverId)"
+            case .sendMessage: path = "/v1/chats/self/messages/\(item.serverId)"
+            default: path = "/v1/posts/\(item.serverId)"
+            }
+            queueCall("DELETE", path)
         }
         return kept
     }
 
     /// Приставка ключей кэша: удалили на телефоне то, что ещё уходило.
     static let dropPrefix = "drop:"
+
+    /// Приставка ключей кэша: сообщение «Личного» удалили, пока оно уходило (по его номеру на телефоне).
+    static let dropMessagePrefix = "dropmsg:"
+
+    /// Сообщение «Личного» удалили, а в очереди его уже нет (уходит прямо сейчас):
+    /// когда придёт время сервера — удалить и там.
+    func dropPersonalMessage(_ messageId: Int64) {
+        cache.put(Self.dropMessagePrefix + String(messageId), "1", at: clock())
+    }
 
     /// Удалили то, что ещё не ушло (запись, PRISM): ждёт в очереди — снять
     /// вместе с загрузками; уже уходит — удалить на сервере, когда придёт номер.

@@ -193,7 +193,7 @@ fun RecapScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues)
                 val image = withContext(Dispatchers.IO) { RecapImage.saveAttachment(context, recap, state.me) }
                 if (image != null) {
                     vm.send(chat.id, tf("Мои итоги: %s", recap.title), listOf(image))
-                    Toast.makeText(context, tf("Отправлено: %s", chat.peer.name), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, tf("Отправлено: %s", chat.shown.name), Toast.LENGTH_SHORT).show()
                 }
             }
         }, onDismiss = { choosingChat = false })
@@ -215,9 +215,9 @@ private fun ChatChooser(chats: List<Chat>, onPick: (Chat) -> Unit, onDismiss: ()
                         modifier = Modifier.fillMaxWidth().clickable { onPick(c) }.padding(horizontal = 20.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Avatar(c.peer, size = 40.dp)
+                        Avatar(c.shown, size = 40.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text(c.peer.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
+                        Text(c.shown.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
                     }
                 }
             }

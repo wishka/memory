@@ -353,6 +353,9 @@ class MemoryStore : Store {
         messages.firstOrNull { it.chatId == chatId && it.author == author && it.sentAt == sentAt }
     }
 
+    override fun deleteMessage(id: Long) = synchronized(lock) { messages.removeAll { it.id == id }; Unit }
+    override fun clearMessages(chatId: Int) = synchronized(lock) { messages.removeAll { it.chatId == chatId }; Unit }
+
     override fun createUpload(row: UploadRow) = synchronized(lock) { uploads[row.id] = row }
     override fun upload(id: String) = synchronized(lock) { uploads[id] }
     override fun setUploadOffset(id: String, offset: Long) = synchronized(lock) { uploads[id]?.let { uploads[id] = it.copy(offset = offset) }; Unit }

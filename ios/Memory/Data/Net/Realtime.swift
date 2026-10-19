@@ -15,6 +15,10 @@ enum RtEvent {
     case follow(userId: Int, state: String)
     /// Комментарий к моей записи.
     case newComment(postId: Int64, comment: JSONObject)
+    /// Сообщение удалили (в «Личном» — на другом своём телефоне); sentAt — его время на сервере.
+    case messageDeleted(chatId: Int, sentAt: Int64)
+    /// Переписку очистили.
+    case chatCleared(chatId: Int)
 
     var chatId: Int {
         switch self {
@@ -23,6 +27,8 @@ enum RtEvent {
         case .read(let chatId, _, _): return chatId
         case .groupChanged(let chatId, _, _, _): return chatId
         case .follow, .newComment: return 0
+        case .messageDeleted(let chatId, _): return chatId
+        case .chatCleared(let chatId): return chatId
         }
     }
 
@@ -56,6 +62,11 @@ enum RtEvent {
             o["type"] = "comment"
             o["post"] = postId
             o["comment"] = comment
+        case .messageDeleted(_, let sentAt):
+            o["type"] = "message_deleted"
+            o["sentAt"] = sentAt
+        case .chatCleared:
+            o["type"] = "chat_cleared"
         }
         return o
     }
@@ -74,6 +85,10 @@ enum RtEvent {
             let members = Json.ints(o, "members")
             let admins = Json.ints(o, "admins")
             return .groupChanged(chatId: chat, title: Json.string(o, "title"), memberIds: members, adminIds: admins)
+        case "message_deleted":
+            return .messageDeleted(chatId: chat, sentAt: Json.long(o, "sentAt"))
+        case "chat_cleared":
+            return .chatCleared(chatId: chat)
         case "follow":
             return .follow(userId: Json.int(o, "user"), state: Json.string(o, "state"))
         case "comment":
@@ -101,6 +116,10 @@ extension RtEvent: Equatable {
             return c1 == c2 && u1 == u2 && t1 == t2
         case let (.groupChanged(c1, t1, m1, a1), .groupChanged(c2, t2, m2, a2)):
             return c1 == c2 && t1 == t2 && m1 == m2 && a1 == a2
+        case let (.messageDeleted(c1, t1), .messageDeleted(c2, t2)):
+            return c1 == c2 && t1 == t2
+        case let (.chatCleared(c1), .chatCleared(c2)):
+            return c1 == c2
         case let (.follow(u1, s1), .follow(u2, s2)):
             return u1 == u2 && s1 == s2
         case let (.newComment(p1, j1), .newComment(p2, j2)):
