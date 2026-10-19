@@ -178,7 +178,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     // Отчёты о сбоях и статистика — только с согласия (telemetry/TelemetrySetup.kt)
-    implementation("io.sentry:sentry-android:8.58.0")
+    implementation("io.sentry:sentry-android:8.61.0")
 
     testImplementation("junit:junit:4.13.2")
     // Настоящий org.json для юнит-тестов: в android.jar он пустой («not mocked»)
