@@ -154,53 +154,107 @@ struct RepostSheet: View {
     }
 }
 
-/// Кому отправить запись: список переписок и подпись к ней.
+/// Кому отправить запись целиком: «Личное» и переписки, со своими словами.
 /// То же — SendToChatSheet в RepostViews.kt.
 struct SendToChatSheet: View {
     let model: AppModel
     let post: Post
+
+    var body: some View {
+        let others = model.canShareToOthers(SharedFrom.post, post.author.id, closed: post.author.closed)
+        ShareSheet(model: model, others: others) { chatId, text in
+            model.sendPostToChat(post.id, chatId, text)
+        }
+    }
+}
+
+/// «Отправить» у истории: в «Личное»; свою — ещё и в переписку.
+struct ShareStorySheet: View {
+    let model: AppModel
+    let story: Story
+
+    var body: some View {
+        let others = model.canShareToOthers(SharedFrom.story, story.authorId, closed: false)
+        ShareSheet(model: model, others: others) { chatId, text in
+            model.sendStoryToChat(story.id, chatId, text)
+        }
+    }
+}
+
+/// «Отправить» у PRISM: «Личное», переписки и «Поделиться через…».
+struct SharePrismSheet: View {
+    let model: AppModel
+    let prism: Prism
+    let onSystemShare: () -> Void
+
+    var body: some View {
+        let others = model.canShareToOthers(SharedFrom.prism, prism.author.id, closed: prism.author.closed)
+        ShareSheet(model: model, others: others, onSystemShare: onSystemShare) { chatId, text in
+            model.sendPrismToChat(prism.id, chatId, text)
+        }
+    }
+}
+
+/// Куда отправить целиком: первая строка — «Личное», ниже переписки (если
+/// можно показывать другим: закрытый профиль и чужие истории — только себе).
+private struct ShareSheet: View {
+    let model: AppModel
+    let others: Bool
+    var onSystemShare: (() -> Void)? = nil
+    let onSend: (Int, String) -> Void
     @State private var text = ""
     @State private var query = ""
 
-    var body: some View {
+    private var chats: [Chat] {
+        if !others { return [] }
         let state = model.state
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let chats = state.chatList.filter { c in
-            !state.isBlocked(c.peer.id) && (needle.isEmpty || c.shown.name.lowercased().contains(needle))
+        return state.chatList.filter { c in
+            if c.personal || state.isBlocked(c.peer.id) { return false }
+            return needle.isEmpty || c.shown.name.lowercased().contains(needle)
         }
+    }
+
+    var body: some View {
+        let list = chats
+        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
         VStack(alignment: .leading, spacing: 10) {
-            Text(t("Отправить в чат").uppercased())
+            Text(t("Отправить").uppercased())
                 .textStyle(.label, Palette.mist)
                 .padding(.horizontal, 20)
                 .accessibilityAddTraits(.isHeader)
-            GlassField(placeholder: t("Поиск по имени"), text: $query, limit: 40, singleLine: true)
-                .glass(Capsule())
-                .padding(.horizontal, 16)
+            if others {
+                GlassField(placeholder: t("Поиск по имени"), text: $query, limit: 40, singleLine: true)
+                    .glass(Capsule())
+                    .padding(.horizontal, 16)
+            }
             GlassField(placeholder: t("Сообщение (необязательно)"), text: $text, limit: 1000, maxLines: 3)
                 .glass(radius: 18)
                 .padding(.horizontal, 16)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if chats.isEmpty {
+                    if !searching {
+                        ShareRow(title: t("Личное"), hint: t("Сохранить себе — видно на всех ваших телефонах"), icon: .bookmark) {
+                            onSend(personalChatId, text)
+                        }
+                        if let share = onSystemShare {
+                            ShareRow(title: t("Поделиться через…"), hint: "", icon: .share, action: share)
+                        }
+                    }
+                    if !others {
+                        Text(t("Это видят не все — отправить можно только себе"))
+                            .textStyle(.bodySmall, Palette.mist)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 8)
+                    } else if list.isEmpty && searching {
                         Text(t("Никого не нашли"))
                             .textStyle(.bodySmall, Palette.mist)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(20)
                     }
-                    ForEach(chats) { chat in
-                        Button { model.sendPostToChat(post.id, chat.id, text) } label: {
-                            HStack(spacing: 12) {
-                                Avatar(user: chat.shown, size: 40)
-                                Text(chat.shown.name).textStyle(.title).lineLimit(1)
-                                Spacer(minLength: 0)
-                                Glyph(kind: .send, color: Palette.lilac, size: 20)
-                            }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(tf("Отправить: %s", chat.shown.name))
+                    ForEach(list) { chat in
+                        chatRow(chat)
                     }
                 }
             }
@@ -212,5 +266,51 @@ struct SendToChatSheet: View {
         .presentationDetents([.large])
         .presentationBackground(Palette.night)
         .presentationCornerRadius(28)
+    }
+
+    private func chatRow(_ chat: Chat) -> some View {
+        Button { onSend(chat.id, text) } label: {
+            HStack(spacing: 12) {
+                Avatar(user: chat.shown, size: 40)
+                Text(chat.shown.name).textStyle(.title).lineLimit(1)
+                Spacer(minLength: 0)
+                Glyph(kind: .send, color: Palette.lilac, size: 20)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tf("Отправить: %s", chat.shown.name))
+    }
+}
+
+/// Строка листа «Отправить»: значок в стеклянном круге, название и подсказка.
+private struct ShareRow: View {
+    let title: String
+    let hint: String
+    let icon: LineIcon
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Glyph(kind: icon, color: Palette.lilac, size: 20)
+                    .frame(width: 40, height: 40)
+                    .glass(Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).textStyle(.title).lineLimit(1)
+                    if !hint.isEmpty {
+                        Text(hint).textStyle(.bodySmall, Palette.mist).lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 }

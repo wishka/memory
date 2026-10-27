@@ -74,7 +74,6 @@ import ru.wishka.memory.ui.theme.Palette
 fun PrismScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues) {
     // Закрытый профиль — только друзьям, как в ленте
     val prisms = state.prisms.filter { it.author.id !in state.blocked && state.canSee(it.author) }
-    val context = LocalContext.current
     val pager = rememberPagerState(pageCount = { prisms.size })
     // Открыли из «Сохранённого» — сразу на нужный ролик
     LaunchedEffect(state.prismStartId) {
@@ -102,7 +101,7 @@ fun PrismScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues)
             onAuthor = { vm.openPerson(prism.author.id) },
             onFriend = { vm.toggleFriend(prism.author.id) },
             onComments = { vm.openPrismComments(prism.id) },
-            onShare = { sharePrism(context, prism) },
+            onShare = { vm.openSharePrism(prism.id) },
             onSave = { vm.togglePrismSave(prism.id) },
             onReport = if (prism.author.id == state.me.id) null else ({ vm.reportPrism(prism) }),
         )
@@ -175,7 +174,7 @@ private fun PrismTabLabel(text: String, active: Boolean, onClick: () -> Unit) {
 }
 
 /** «Поделиться»: системное меню — мессенджеры, почта, копирование ссылки. */
-private fun sharePrism(context: android.content.Context, prism: Prism) {
+internal fun sharePrism(context: android.content.Context, prism: Prism) {
     val text = tf("%s\n— %s (@%s) в Memory · PRISM", prism.caption, prism.author.name, prism.author.handle)
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     context.startActivity(Intent.createChooser(send, t("Поделиться")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -343,6 +343,10 @@ struct Message: Identifiable, Equatable, Codable {
     var readByList: [Int]? = nil
     /// Когда сервер принял (мс) — по нему «прочитано до». nil/0 — ещё не на сервере.
     var sentAtValue: Int64? = nil
+    /// Запись, история или PRISM, отправленные целиком: текст — в text, фото и
+    /// видео — копиями в attachments, опрос — в poll, место — в place; здесь —
+    /// чьё это и что ещё (чек-ин, музыка, фон). nil — обычное сообщение.
+    var shared: SharedFrom? = nil
 
     var secret: Bool {
         get { secretFlag ?? false }
@@ -497,6 +501,29 @@ struct Chat: Identifiable, Equatable, Codable {
 
     var last: Message? { messages.last }
     var pinned: Message? { pinnedId.flatMap { id in messages.first { $0.id == id } } }
+}
+
+/// Откуда целиком взятое в сообщении: kind — "post", "story" или "prism";
+/// sourceId — номер оригинала. То же — SharedFrom в Models.kt.
+struct SharedFrom: Equatable, Codable {
+    static let post = "post"
+    static let story = "story"
+    static let prism = "prism"
+
+    var kind: String
+    var sourceId: Int64
+    var authorId: Int
+    var authorName: String
+    var authorHandle: String = ""
+    /// Когда опубликован оригинал (мс); 0 — неизвестно.
+    var createdAt: Int64 = 0
+    var checkIn: CheckIn? = nil
+    /// PRISM: что звучит.
+    var music: String = ""
+    /// Текстовая история: номер фона; -1 — нет.
+    var bg: Int = -1
+    /// Картинка записи без фото (туманность).
+    var seed: Int = 0
 }
 
 /// Номер «Личного» на телефоне — тот же, что у Android.

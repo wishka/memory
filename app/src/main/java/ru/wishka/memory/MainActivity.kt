@@ -243,6 +243,7 @@ fun AppRoot(vm: AppViewModel = viewModel(), authVm: AuthViewModel = viewModel())
             vm.setDemoOffline(device.demoOffline)
             vm.uploadCleanup = ru.wishka.memory.net.MediaCompressor::cleanup
             vm.deviceName = android.os.Build.MODEL.orEmpty().ifEmpty { "Android" }
+            vm.mediaDir = java.io.File(context.filesDir, "media")
             // Плашка «Войдите на сервер» проверяет пароль здесь, на телефоне
             val localAuth = ru.wishka.memory.data.auth.LocalAuth(ru.wishka.memory.data.auth.SecurePrefs(context.applicationContext))
             vm.passwordCheck = { password -> localAuth.checkPasswordOf(account.username, password) }
@@ -670,6 +671,13 @@ private fun MainScreen(vm: AppViewModel, onSaveProfile: (String, ProfileInfo) ->
         state.editingPostId?.let { id -> state.findPost(id)?.let { ru.wishka.memory.ui.feed.EditPostSheet(vm, it) } }
         state.repostingPostId?.let { id -> state.findPost(id)?.let { ru.wishka.memory.ui.feed.RepostSheet(vm, it) } }
         state.sharingPostId?.let { id -> state.findPost(id)?.let { ru.wishka.memory.ui.feed.SendToChatSheet(vm, state, it) } }
+        state.sharingStoryId?.let { id -> state.story(id)?.let { ru.wishka.memory.ui.feed.ShareStorySheet(vm, state, it) } }
+        state.sharingPrismId?.let { id ->
+            state.prisms.firstOrNull { it.id == id }?.let { p ->
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                ru.wishka.memory.ui.feed.SharePrismSheet(vm, state, p, onSystemShare = { vm.closeRepost(); ru.wishka.memory.ui.prism.sharePrism(ctx, p) })
+            }
+        }
         if (askTelemetry && state.banner == null) ru.wishka.memory.ui.settings.TelemetryConsentDialog { askTelemetry = false }
     }
     }

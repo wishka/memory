@@ -229,7 +229,7 @@ final class Round29Tests: XCTestCase {
         XCTAssertEqual("Сохранено в «Личное»", vm.state.notice)
         let post = try XCTUnwrap(vm.state.posts.first)
         vm.savePostToPersonal(post.id)
-        XCTAssertEqual(post.id, try personal(vm).messages.last?.post?.postId)
+        XCTAssertEqual(post.id, try personal(vm).messages.last?.shared?.sourceId)
     }
 
     func testPersonalSurvivesSaving() throws {
@@ -241,5 +241,159 @@ final class Round29Tests: XCTestCase {
         back.restore(snap)
         XCTAssertEqual(1, back.state.chats.filter { $0.personal }.count)
         XCTAssertEqual("заметка", try personal(back).messages.last?.text)
+    }
+}
+
+/// Раунд 30: запись, история и PRISM уходят в переписку и «Личное» целиком, а не ссылкой.
+/// Те же проверки, что Round30Test на Android.
+final class Round30Tests: XCTestCase {
+    private var clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+        clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    private func makeVM() -> AppModel {
+        let clock = self.clock
+        let model = AppModel(clock: { clock.now }, demoReplies: false)
+        model.setAccount(username: "anna", displayName: "Анна")
+        return model
+    }
+
+    private func personal(_ vm: AppModel) throws -> Chat {
+        try XCTUnwrap(vm.state.chats.first { $0.personal })
+    }
+
+    func testPostGoesWhole() throws {
+        let vm = makeVM()
+        let post = try XCTUnwrap(vm.state.posts.first { !$0.text.isEmpty && $0.repostOf == nil && !$0.author.closed })
+        vm.openSendToChat(post.id)
+        vm.sendPostToChat(post.id, personalChatId)
+        let m = try XCTUnwrap(try personal(vm).messages.last)
+        XCTAssertEqual(post.text, m.text)
+        XCTAssertEqual(post.media.count, m.attachments.count)
+        let sh = try XCTUnwrap(m.shared)
+        XCTAssertEqual(SharedFrom.post, sh.kind)
+        XCTAssertEqual(post.id, sh.sourceId)
+        XCTAssertEqual(post.author.name, sh.authorName)
+        XCTAssertNil(m.post, "не ссылка")
+        XCTAssertNil(vm.state.sharingPostId)
+        XCTAssertEqual("Сохранено в «Личное»", vm.state.notice)
+    }
+
+    func testCheckInAndPollTravelWithPost() throws {
+        let vm = makeVM()
+        var c = CheckIn(activity: "film", emoji: "🎬", title: "Смотрю фильм")
+        c.subject = "Дюна"
+        vm.publish("", checkIn: c, poll: PollDraft(question: "Как?", options: ["Да", "Нет"]))
+        let meId = vm.state.me.id
+        let post = try XCTUnwrap(vm.state.posts.first { $0.author.id == meId })
+        vm.votePost(post.id, 0)
+        let chat = try XCTUnwrap(vm.state.chats.first { !$0.personal && !$0.isGroup && !$0.secret })
+        vm.sendPostToChat(post.id, chat.id, "смотри")
+        let msgs = try XCTUnwrap(vm.state.chats.first { $0.id == chat.id }?.messages)
+        XCTAssertGreaterThanOrEqual(msgs.count, 2)
+        XCTAssertEqual("смотри", msgs[msgs.count - 2].text)
+        let m = msgs[msgs.count - 1]
+        XCTAssertEqual("Дюна", m.shared?.checkIn?.subject)
+        let poll = try XCTUnwrap(m.poll)
+        XCTAssertEqual("Как?", poll.question)
+        XCTAssertEqual(0, poll.total, "голоса не переносятся")
+        XCTAssertFalse(poll.voted)
+    }
+
+    func testClosedProfileAndForeignStoryOnlyToPersonal() throws {
+        let vm = makeVM()
+        let me = vm.state.me.id
+        XCTAssertTrue(vm.canShareToOthers(SharedFrom.story, me, closed: false))
+        XCTAssertFalse(vm.canShareToOthers(SharedFrom.story, me + 1, closed: false))
+        XCTAssertFalse(vm.canShareToOthers(SharedFrom.post, me + 1, closed: true))
+        XCTAssertTrue(vm.canShareToOthers(SharedFrom.post, me + 1, closed: false))
+        let friend = try XCTUnwrap(vm.state.following.sorted().first)
+        let story = Story(id: 77_001, authorId: friend, createdAt: clock.now.addingTimeInterval(-1), text: "закат", bg: 2)
+        var snap = vm.snapshot()
+        snap.stories = vm.state.stories + [story]
+        vm.restore(snap)
+        let chat = try XCTUnwrap(vm.state.chats.first { !$0.personal && !$0.isGroup })
+        let before = chat.messages.count
+        vm.sendStoryToChat(story.id, chat.id)
+        XCTAssertEqual(before, vm.state.chats.first { $0.id == chat.id }?.messages.count, "чужую историю — не в переписку")
+        vm.sendStoryToChat(story.id, personalChatId)
+        let m = try XCTUnwrap(try personal(vm).messages.last)
+        XCTAssertEqual(SharedFrom.story, m.shared?.kind)
+        XCTAssertEqual(story.text, m.text)
+    }
+
+    func testPrismGoesWholeAndOpensOriginal() throws {
+        let vm = makeVM()
+        let p = try XCTUnwrap(vm.state.prisms.first { !$0.author.closed })
+        vm.openSharePrism(p.id)
+        XCTAssertEqual(p.id, vm.state.sharingPrismId)
+        vm.sendPrismToChat(p.id, personalChatId)
+        XCTAssertNil(vm.state.sharingPrismId)
+        let sh = try XCTUnwrap(try personal(vm).messages.last?.shared)
+        XCTAssertEqual(SharedFrom.prism, sh.kind)
+        XCTAssertEqual(p.music, sh.music)
+        vm.openShared(sh)
+        XCTAssertEqual("Сохранено в «Личное»", vm.state.notice)
+        var gone = sh
+        gone.kind = SharedFrom.post
+        gone.sourceId = 987_654_321
+        vm.openShared(gone)
+        XCTAssertEqual("Оригинала уже нет — копия осталась здесь", vm.state.notice)
+    }
+
+    func testSharedSurvivesSaving() throws {
+        let vm = makeVM()
+        let post = try XCTUnwrap(vm.state.posts.first { !$0.author.closed && $0.repostOf == nil })
+        vm.savePostToPersonal(post.id)
+        let data = try JSONEncoder().encode(vm.snapshot())
+        let snap = try JSONDecoder().decode(Snapshot.self, from: data)
+        let back = makeVM()
+        back.restore(snap)
+        let sh = try XCTUnwrap(try personal(back).messages.last?.shared)
+        XCTAssertEqual(post.id, sh.sourceId)
+        XCTAssertEqual(post.author.id, sh.authorId)
+        XCTAssertEqual(post.author.name, sh.authorName)
+    }
+
+    func testSharedTravelsInApiJson() throws {
+        // Сообщения ходят между Android и iPhone: тот же JSON «shared»
+        let codec = ApiCodec(me: Demo.me)
+        var m = Message(id: 1, fromMe: true, text: "x", time: "")
+        var sh = SharedFrom(kind: SharedFrom.prism, sourceId: 5, authorId: 2, authorName: "Вера")
+        sh.music = "трек"
+        sh.bg = -1
+        m.shared = sh
+        let back = try XCTUnwrap(codec.messageOf(codec.messageJson(m)))
+        XCTAssertEqual(sh, back.shared)
+    }
+
+    func testSecretChatGetsNoOpenFields() throws {
+        let vm = makeVM()
+        let plain = try XCTUnwrap(vm.state.chats.first { !$0.personal && !$0.isGroup })
+        vm.setSecret(plain.id, true)
+        let chat = try XCTUnwrap(vm.state.chats.first { $0.id == plain.id })
+        XCTAssertTrue(chat.secret)
+        var c = CheckIn(activity: "film", emoji: "🎬", title: "Смотрю фильм")
+        c.subject = "Дюна"
+        vm.publish("", checkIn: c, poll: PollDraft(question: "Как?", options: ["Да", "Нет"]))
+        let meId = vm.state.me.id
+        let post = try XCTUnwrap(vm.state.posts.first { $0.author.id == meId })
+        vm.sendPostToChat(post.id, chat.id)
+        let m = try XCTUnwrap(vm.state.chats.first { $0.id == chat.id }?.messages.last)
+        XCTAssertNil(m.shared)
+        XCTAssertNil(m.poll)
+        XCTAssertTrue(m.text.contains("Дюна") && m.text.contains("• Да"))
+    }
+
+    func testClosedFlagComesFromServer() {
+        defer { Directory.clear() }
+        let o: JSONObject = ["id": 990_001, "name": "Ира", "handle": "ira", "closed": true]
+        let u = Directory.remember(o)
+        XCTAssertEqual(true, u?.closed)
     }
 }

@@ -382,6 +382,9 @@ data class UiState(
     val repostingPostId: Long? = null,
     /** «Отправить в чат»: какую запись отправляют (открыт выбор переписки). */
     val sharingPostId: Long? = null,
+    /** «Отправить» у истории или PRISM: что отправляют (открыт выбор переписки). */
+    val sharingStoryId: Long? = null,
+    val sharingPrismId: Long? = null,
     /** Связь: есть, нет сети, сервер не отвечает. */
     val netStatus: NetStatus = NetStatus.Online,
     /** Старые записи ленты — подгружены с сервера (или из кэша) страницами. */
@@ -901,7 +904,7 @@ class AppViewModel(
             s.storyViewersOf != null -> { closeStoryViewers(); true }
             s.storyViewer != null -> { closeStories(); true }
             s.storyComposer -> { closeStoryComposer(); true }
-            s.repostingPostId != null || s.sharingPostId != null -> { closeRepost(); true }
+            s.repostingPostId != null || s.sharingPostId != null || s.sharingStoryId != null || s.sharingPrismId != null -> { closeRepost(); true }
             s.watchingLiveId != null && s.myLive?.id == s.watchingLiveId -> { _state.update { it.copy(confirmEndLive = true) }; true }
             s.watchingLiveId != null -> { leaveLive(); true }
             s.liveStarting -> { closeLiveStart(); true }
@@ -1610,11 +1613,19 @@ class AppViewModel(
      * Отправка. В демо собеседник «печатает» и через пару секунд отвечает —
      * чтобы переписку можно было почувствовать без сервера.
      */
-    fun send(chatId: Int, text: String, attachments: List<Attachment> = emptyList(), replyTo: ReplyRef? = null, poll: PollDraft? = null, place: SharedPlace? = null) {
+    fun send(
+        chatId: Int, text: String, attachments: List<Attachment> = emptyList(), replyTo: ReplyRef? = null, poll: PollDraft? = null, place: SharedPlace? = null,
+        /** Целиком отправленная запись, история или PRISM: чьё и что ещё. */
+        shared: SharedFrom? = null,
+        /** Опрос из записи — новый, с чистыми голосами. */
+        pollCopy: Poll? = null,
+        /** Репост внутри записи — карточкой. */
+        postRef: PostRef? = null,
+    ) {
         Telemetry.track(AppEvent.MessageSent)
         val trimmed = text.trim()
-        val built = poll?.build(nextId++)
-        if (trimmed.isEmpty() && attachments.isEmpty() && built == null && place == null) return
+        val built = poll?.build(nextId++) ?: pollCopy?.let { p -> p.copy(id = nextId++, options = p.options.map { it.copy(votes = 0) }, mine = emptySet(), closed = false) }
+        if (trimmed.isEmpty() && attachments.isEmpty() && built == null && place == null && shared == null && postRef == null) return
         if (!messageLimiter.allow(clock())) return tooOften()
         // Секретная переписка: на сервер ушёл бы только конверт; демо-собеседник его расшифровывает своим ключом
         val secretChat = _state.value.chats.firstOrNull { it.id == chatId }?.takeIf { it.secret }
@@ -1623,7 +1634,7 @@ class AppViewModel(
             lastEnvelope = envelope
             if (envelope == null || peerOpen(secretChat, envelope) != trimmed) return
         }
-        val outgoing = Message(nextId++, fromMe = true, text = trimmed, time = now(), attachments = attachments.take(MAX_MEDIA), replyTo = replyTo, poll = built, place = place, pending = true)
+        val outgoing = Message(nextId++, fromMe = true, text = trimmed, time = now(), attachments = attachments.take(MAX_MEDIA), replyTo = replyTo, poll = built, place = place, pending = true, shared = shared, post = postRef)
         append(chatId, outgoing)
         // На сервер — через очередь. Секретная переписка: уходит только конверт, без вложений
         // (шифрование файлов — следующий шаг), так что сервер ничего не прочтёт
@@ -1639,7 +1650,7 @@ class AppViewModel(
             }
             lastFileKeys = keys
             val wire = if (secretChat != null) outgoing.copy(text = if (trimmed.isNotEmpty()) lastEnvelope.orEmpty() else "", attachments = wireAttachments) else outgoing
-            if (wire.text.isNotEmpty() || wire.attachments.isNotEmpty() || wire.poll != null || wire.place != null) net.queueMessage(chatId, wire, keys)
+            if (wire.text.isNotEmpty() || wire.attachments.isNotEmpty() || wire.poll != null || wire.place != null || wire.shared != null || wire.post != null) net.queueMessage(chatId, wire, keys)
             else updateMessage(chatId, outgoing.id) { it.copy(pending = false) }
         }
         refreshNetCounters()
@@ -3018,11 +3029,143 @@ class AppViewModel(
     }
 
     fun openSendToChat(postId: Long) {
-        _state.update { it.copy(sharingPostId = postId, repostingPostId = null) }
+        _state.update { it.copy(sharingPostId = postId, repostingPostId = null, sharingStoryId = null, sharingPrismId = null) }
+    }
+
+    /** «Отправить» у истории: в «Личное» или (свою) — в переписку. */
+    fun openShareStory(storyId: Long) {
+        _state.update { it.copy(sharingStoryId = storyId, sharingPostId = null, repostingPostId = null, sharingPrismId = null) }
+    }
+
+    /** «Отправить» у PRISM. */
+    fun openSharePrism(prismId: Long) {
+        _state.update { it.copy(sharingPrismId = prismId, sharingPostId = null, repostingPostId = null, sharingStoryId = null) }
     }
 
     fun closeRepost() {
-        _state.update { it.copy(repostingPostId = null, sharingPostId = null) }
+        _state.update { it.copy(repostingPostId = null, sharingPostId = null, sharingStoryId = null, sharingPrismId = null) }
+    }
+
+    // ---------- Целиком: запись, история, PRISM — в переписку или «Личное» ----------
+
+    /** Запись целиком: текст, все фото и видео, чек-ин, опрос, место; репост без своих слов — карточкой оригинала. */
+    private fun postMessage(post: Post): Message {
+        val bare = post.text.isBlank() && post.media.isEmpty() && post.checkIn == null && post.poll == null
+        if (bare && post.repostOf != null) return Message(nextId++, fromMe = true, text = "", time = now(), post = post.repostOf)
+        return Message(
+            nextId++, fromMe = true, text = post.text, time = now(),
+            attachments = post.media,
+            poll = post.poll, place = post.place, post = post.repostOf,
+            shared = SharedFrom(SharedFrom.POST, post.id, post.author.id, post.author.name, post.author.handle, post.createdAt, checkIn = post.checkIn, seed = post.artSeed ?: 0),
+        )
+    }
+
+    private fun storyMessage(story: Story): Message {
+        val author = if (story.authorId == _state.value.me.id) _state.value.me else Demo.person(story.authorId)
+        return Message(
+            nextId++, fromMe = true, text = story.text, time = now(), attachments = listOfNotNull(story.media),
+            shared = SharedFrom(SharedFrom.STORY, story.id, story.authorId, author?.name.orEmpty(), author?.handle.orEmpty(), story.createdAt, bg = if (story.media == null) story.bg else -1, seed = story.seed),
+        )
+    }
+
+    private fun prismMessage(p: Prism): Message = Message(
+        nextId++, fromMe = true, text = p.caption, time = now(), attachments = listOfNotNull(p.video),
+        shared = SharedFrom(SharedFrom.PRISM, p.id, p.author.id, p.author.name, p.author.handle, p.createdAt, music = p.music, seed = p.seed),
+    )
+
+    /**
+     * Можно ли отправить другим (не только себе в «Личное»): закрытый профиль и
+     * чужие истории — только себе (их видят лишь те, кого выбрал автор).
+     */
+    fun canShareToOthers(kind: String, authorId: Int, closed: Boolean): Boolean {
+        val me = _state.value.me.id
+        if (authorId == me) return true
+        return kind != SharedFrom.STORY && !closed
+    }
+
+    /**
+     * Отправить целиком: файлы с сервера сначала скачиваются — уходит копия от
+     * вашего имени (останется, даже если автор удалит оригинал). text — свои
+     * слова, отдельным сообщением перед ним.
+     */
+    private fun deliverShared(chatId: Int, m: Message, text: String) {
+        // Секретная переписка: на сервер уходят только конверт и зашифрованные файлы —
+        // чьё это, опрос и место переезжают в текст (он шифруется), открытых полей нет
+        val secret = _state.value.chats.firstOrNull { it.id == chatId }?.secret == true
+        val body = if (!secret) m else m.copy(
+            text = listOfNotNull(
+                m.shared?.let { sh -> sh.authorName.ifBlank { "@" + sh.authorHandle } + " · " + sharedKind(sh.kind) },
+                m.shared?.checkIn?.let { c -> listOf(c.emoji, c.title, c.subject).filter { it.isNotBlank() }.joinToString(" ") },
+                m.text.ifBlank { null },
+                m.poll?.let { p -> (listOf(p.question) + p.options.map { "• " + it.text }).joinToString("\n") },
+                m.place?.let { "📍 " + it.title },
+                m.post?.let { r -> r.authorName + ": " + r.text },
+            ).joinToString("\n\n"),
+            shared = null, poll = null, place = null, post = null,
+        )
+        fun go(attachments: List<Attachment>) {
+            if (text.isNotBlank()) send(chatId, text.trim().take(1000))
+            send(chatId, body.text, attachments, place = body.place, shared = body.shared, pollCopy = body.poll, postRef = body.post)
+            _state.update { it.copy(notice = if (chatId == PERSONAL_CHAT_ID) t("Сохранено в «Личное»") else t("Отправлено")) }
+        }
+        if (body.attachments.isEmpty()) return go(emptyList())
+        // Копия — своими файлами: удалят оригинал или очистят кэш — в сообщении всё останется
+        viewModelScope.launch {
+            val copies = ArrayList<Attachment>()
+            for (a in body.attachments) {
+                val src = if (!net.isRemote(a.path)) java.io.File(a.path)
+                else runCatching { net.fetchMedia(a.path, ext = mediaExt(a)) }.getOrNull()
+                val copy = src?.let { f -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { copyForShare(a, f) } }
+                if (copy == null) {
+                    _state.update { it.copy(notice = t("Не удалось скачать фото или видео — проверьте сеть")) }
+                    return@launch
+                }
+                copies += copy
+            }
+            go(copies)
+        }
+    }
+
+    /** Папка своих вложений (files/media); null — рядом с исходным файлом (тесты). */
+    var mediaDir: java.io.File? = null
+
+    private fun copyForShare(a: Attachment, src: java.io.File): Attachment? = runCatching {
+        if (!src.exists()) return null
+        val id = UUID.randomUUID().toString()
+        val dir = (mediaDir ?: src.parentFile ?: return null).apply { mkdirs() }
+        val target = java.io.File(dir, id + "." + src.extension.ifEmpty { mediaExt(a).trimStart('.').ifEmpty { "bin" } })
+        src.copyTo(target)
+        a.copy(id = id, path = target.path, size = target.length())
+    }.getOrNull()
+
+    private fun sharedKind(kind: String) = when (kind) {
+        SharedFrom.STORY -> t("История")
+        SharedFrom.PRISM -> "PRISM"
+        else -> t("Запись")
+    }
+
+    fun sendStoryToChat(storyId: Long, chatId: Int, text: String = "") {
+        val story = _state.value.story(storyId) ?: return
+        if (chatId != PERSONAL_CHAT_ID && !canShareToOthers(SharedFrom.STORY, story.authorId, false)) return
+        deliverShared(chatId, storyMessage(story), text)
+        _state.update { it.copy(sharingStoryId = null) }
+    }
+
+    fun sendPrismToChat(prismId: Long, chatId: Int, text: String = "") {
+        val p = _state.value.prisms.firstOrNull { it.id == prismId } ?: return
+        if (chatId != PERSONAL_CHAT_ID && !canShareToOthers(SharedFrom.PRISM, p.author.id, p.author.closed)) return
+        deliverShared(chatId, prismMessage(p), text)
+        _state.update { it.copy(sharingPrismId = null) }
+    }
+
+    /** Нажали на шапку целиком отправленного: открыть оригинал, если он есть на телефоне. */
+    fun openShared(sh: SharedFrom) {
+        val opened = when (sh.kind) {
+            SharedFrom.POST -> openLink(LinkTarget.PostLink(sh.sourceId))
+            SharedFrom.PRISM -> openLink(LinkTarget.PrismLink(sh.sourceId))
+            else -> false
+        }
+        if (!opened) _state.update { it.copy(notice = t("Оригинала уже нет — копия осталась здесь")) }
     }
 
     /**
@@ -3051,9 +3194,9 @@ class AppViewModel(
     /** Отправить запись в переписку — карточкой, со своими словами. */
     fun sendPostToChat(postId: Long, chatId: Int, text: String = "") {
         val post = _state.value.findPost(postId) ?: return
+        if (chatId != PERSONAL_CHAT_ID && !canShareToOthers(SharedFrom.POST, post.author.id, post.author.closed)) return
         Telemetry.track(AppEvent.LinkShared)
-        val m = Message(nextId++, fromMe = true, text = text.trim().take(1000), time = now(), post = postRef(post))
-        if (chatId == PERSONAL_CHAT_ID) keepPersonal(m) else append(chatId, m)
+        deliverShared(chatId, postMessage(post), text)
         _state.update { it.copy(sharingPostId = null) }
     }
 
@@ -3915,8 +4058,9 @@ class AppViewModel(
     /** «В Личное» из меню записи — карточкой. */
     fun savePostToPersonal(postId: Long) {
         val post = _state.value.findPost(postId) ?: return
-        keepPersonal(Message(nextId++, fromMe = true, text = "", time = now(), post = postRef(post)))
-        _state.update { it.copy(notice = t("Сохранено в «Личное»"), sharingPostId = null, repostingPostId = null) }
+        ensurePersonal()
+        deliverShared(PERSONAL_CHAT_ID, postMessage(post), "")
+        _state.update { it.copy(sharingPostId = null, repostingPostId = null) }
     }
 
     /** Номер «Личного» на сервере: по нему узнаются события живого канала. */

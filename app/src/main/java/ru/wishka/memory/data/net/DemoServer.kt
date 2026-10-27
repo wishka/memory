@@ -186,8 +186,12 @@ class DemoServer(
                 }
                 HttpResponse(204)
             }
+            // «Личное»: своя переписка; очистить и удалить — просто «готово»
+            parts.size == 3 && parts[1] == "chats" && parts[2] == "self" && r.method == "POST" ->
+                HttpResponse(200, body = JSONObject().put("id", ru.wishka.memory.data.PERSONAL_CHAT_ID).toString().toByteArray())
+            parts.size >= 4 && parts[1] == "chats" && parts[2] == "self" && parts[3] == "messages" && r.method == "DELETE" -> HttpResponse(204)
             parts.size == 4 && parts[1] == "chats" && parts[3] == "messages" -> {
-                val chat = parts[2].toIntOrNull() ?: return notFound()
+                val chat = if (parts[2] == "self") ru.wishka.memory.data.PERSONAL_CHAT_ID else parts[2].toIntOrNull() ?: return notFound()
                 if (r.method == "POST") sendMessage(chat, r) else chatPage(chat, r)
             }
             r.method == "OPTIONS" && path == "/v1/uploads" ->
