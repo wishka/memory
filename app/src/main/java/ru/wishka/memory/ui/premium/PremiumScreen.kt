@@ -82,7 +82,12 @@ fun PlusBadge(feature: PremiumFeature, modifier: Modifier = Modifier) {
 /** Дата окончания: «16 октября». */
 private fun dateTitle(ms: Long): String {
     val locale = ru.wishka.memory.i18n.L10n.locale
-    val pattern = if (ru.wishka.memory.i18n.L10n.english) "MMMM d" else "d MMMM"
+    val pattern = when {
+        ru.wishka.memory.i18n.L10n.english -> "MMMM d"
+        ru.wishka.memory.i18n.L10n.korean -> "M월 d일"
+        ru.wishka.memory.i18n.L10n.japanese -> "M月d日"
+        else -> "d MMMM"
+    }
     return Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern, locale))
 }
 

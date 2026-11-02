@@ -563,6 +563,34 @@ struct ApiCodec {
         SharedPlace(lat: Json.double(o, "lat"), lon: Json.double(o, "lon"), title: Json.string(o, "title"))
     }
 
+    /// Целиком отправленное: автор — номером на сервере (Directory.remote), как у Android.
+    private func sharedJson(_ sh: SharedFrom) -> JSONObject {
+        var o: JSONObject = [:]
+        o["kind"] = sh.kind
+        o["sourceId"] = sh.sourceId
+        o["authorId"] = Directory.remote(sh.authorId)
+        o["authorName"] = sh.authorName
+        o["authorHandle"] = sh.authorHandle
+        o["createdAt"] = sh.createdAt
+        o["checkIn"] = sh.checkIn.map { checkInJson($0) as Any } ?? NSNull()
+        o["music"] = sh.music
+        o["bg"] = sh.bg
+        o["seed"] = sh.seed
+        return o
+    }
+
+    private func sharedOf(_ o: JSONObject) -> SharedFrom {
+        var sh = SharedFrom(kind: Json.string(o, "kind"), sourceId: Json.long(o, "sourceId"),
+                            authorId: Directory.local(Json.int(o, "authorId")), authorName: Json.string(o, "authorName"))
+        sh.authorHandle = Json.string(o, "authorHandle")
+        sh.createdAt = Json.long(o, "createdAt")
+        sh.checkIn = Json.object(o, "checkIn").flatMap { checkInOf($0) }
+        sh.music = Json.string(o, "music")
+        sh.bg = Json.int(o, "bg", -1)
+        sh.seed = Json.int(o, "seed")
+        return sh
+    }
+
     private func checkInJson(_ c: CheckIn) -> JSONObject {
         var o: JSONObject = [:]
         o["activity"] = c.activity
@@ -981,6 +1009,7 @@ struct ApiCodec {
         o["story"] = m.story.map { storyRefJson($0) as Any } ?? NSNull()
         o["post"] = m.post.map { postRefJson($0) as Any } ?? NSNull()
         o["call"] = m.call.map { callJson($0) as Any } ?? NSNull()
+        o["shared"] = m.shared.map { sharedJson($0) as Any } ?? NSNull()
         o["pending"] = m.pending
         o["authorId"] = m.authorId
         o["delivered"] = m.delivered
@@ -1016,6 +1045,7 @@ struct ApiCodec {
         m.story = Json.object(o, "story").map { storyRefOf($0) }
         m.post = Json.object(o, "post").map { postRefOf($0) }
         m.call = Json.object(o, "call").map { callOf($0) }
+        m.shared = Json.object(o, "shared").map { sharedOf($0) }
         m.pending = Json.bool(o, "pending")
         m.authorId = Directory.local(Json.int(o, "authorId"))
         m.delivered = Json.bool(o, "delivered")

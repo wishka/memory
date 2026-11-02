@@ -203,7 +203,8 @@ struct StoryViewerScreen: View {
     @ViewBuilder
     private func content(state: UiState, viewer v: StoryViewer, list: [Story], story: Story, mine: Bool, author: User) -> some View {
         let typing = !reply.isEmpty || replyFocused
-        let running = !(holding || typing || menu || addingTo || state.storyViewersOf != nil)
+        let sheetOpen = state.storyViewersOf != nil || state.sharingStoryId != nil
+        let running = !(holding || typing || menu || addingTo || sheetOpen)
         // 5 секунд на историю (видео — 15); пауза — при удержании, наборе ответа и в меню
         let total = Double(story.media?.kind == .video ? 15_000 : Stories.showMs)
         ZStack {
@@ -274,6 +275,7 @@ struct StoryViewerScreen: View {
                     }
                     .buttonStyle(.plain)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .trailing) { shareButton(story) }
                     .padding(16)
                 } else {
                     replyRow(state: state, story: story, author: author)
@@ -308,6 +310,29 @@ struct StoryViewerScreen: View {
         .sheet(isPresented: $addingTo) {
             AddToHighlightSheet(model: model, story: story) { addingTo = false }
         }
+        .sheet(isPresented: shareShown) {
+            if let id = model.state.sharingStoryId, let shown = model.state.story(id) {
+                ShareStorySheet(model: model, story: shown)
+            }
+        }
+    }
+
+    /// «Отправить» историю: в «Личное» или (свою) — в переписку.
+    private var shareShown: Binding<Bool> {
+        Binding(
+            get: { model.state.sharingStoryId != nil },
+            set: { if !$0 && model.state.sharingStoryId != nil { model.closeRepost() } }
+        )
+    }
+
+    private func shareButton(_ story: Story) -> some View {
+        Button { model.openShareStory(story.id) } label: {
+            Glyph(kind: .share, color: Palette.onMedia)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(t("Отправить"))
     }
 
     private var viewersShown: Binding<Bool> {
@@ -375,6 +400,7 @@ struct StoryViewerScreen: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(t("Сердечко"))
                 .accessibilityAddTraits(liked ? .isSelected : [])
+                shareButton(story)
             }
         }
         .padding(12)

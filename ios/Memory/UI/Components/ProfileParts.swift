@@ -27,12 +27,31 @@ func compact(_ n: Int) -> String {
         if n >= 1_000 { return String(format: "%.1fK", locale: us, Double(n) / 1000) }
         return String(n)
     }
+    // Корейский и японский считают десятками тысяч: 1.2만 / 1.2万, 120万
+    if L10n.shared.eastAsian { return compactEastAsian(n) }
     // Русский и армянский (как на Android): формат «%.1f тыс.» — через словарь t()
     let ru = Locale(identifier: "ru_RU")
     if n >= 1_000_000 { return String(format: t("%.1f млн"), locale: ru, Double(n) / 1_000_000) }
     if n >= 10_000 { return tf("%s тыс.", n / 1000) }
     if n >= 1_000 { return String(format: t("%.1f тыс."), locale: ru, Double(n) / 1000) }
     return String(n)
+}
+
+/// 12345 → «1.2만», 123456 → «12만», 1284 → «1,284»; по-японски — 万.
+private func compactEastAsian(_ n: Int) -> String {
+    let man = L10n.shared.korean ? "만" : "万"
+    let us = Locale(identifier: "en_US")
+    if n >= 100_000 { return "\(n / 10_000)" + man }
+    if n >= 10_000 {
+        var text = String(format: "%.1f", locale: us, Double(n) / 10_000)
+        if text.hasSuffix(".0") { text.removeLast(2) }
+        return text + man
+    }
+    let f = NumberFormatter()
+    f.locale = us
+    f.numberStyle = .decimal
+    f.groupingSeparator = ","
+    return f.string(from: NSNumber(value: n)) ?? String(n)
 }
 
 /// Строка сведения: значок, подпись и значение. Пустое значение не показывается.

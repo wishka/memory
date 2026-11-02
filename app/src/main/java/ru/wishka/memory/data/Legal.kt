@@ -43,13 +43,15 @@ enum class LegalDoc(val id: String, private val ru: String) {
     val title: String get() = t(ru)
     /**
      * Файл на языке интерфейса: terms.hy.md (армянский — основная редакция),
-     * terms.md (русский), terms.en.md (английский).
+     * terms.md (русский), terms.en.md (английский), terms.ko.md, terms.ja.md.
      */
     val file: String get() = fileFor(L10n.lang)
 
     fun fileFor(lang: Lang): String = when (lang) {
         Lang.Hy -> "$id.hy.md"
         Lang.En -> "$id.en.md"
+        Lang.Ko -> "$id.ko.md"
+        Lang.Ja -> "$id.ja.md"
         else -> "$id.md"
     }
 

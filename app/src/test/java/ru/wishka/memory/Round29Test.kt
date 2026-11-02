@@ -56,7 +56,7 @@ class Round29Test {
         assertEquals("Сохранено в «Личное»", vm.state.value.notice)
         val post = vm.state.value.posts.first()
         vm.savePostToPersonal(post.id)
-        assertEquals(post.id, personal(vm).messages.last().post?.postId)
+        assertEquals(post.id, personal(vm).messages.last().shared?.sourceId)
     }
 
     @Test

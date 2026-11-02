@@ -22,8 +22,9 @@ def main() -> int:
     check = "--check" in sys.argv
     stale = []
     DST.mkdir(parents=True, exist_ok=True)
-    # Каждый документ — на трёх языках: name.hy.md (основной), name.md (русский), name.en.md
-    files = [f"{name}{suffix}.md" for name in APP_DOCS for suffix in ("", ".hy", ".en")]
+    # Каждый документ — на пяти языках: name.hy.md (основной), name.md (русский),
+    # name.en.md, name.ko.md, name.ja.md
+    files = [f"{name}{suffix}.md" for name in APP_DOCS for suffix in ("", ".hy", ".en", ".ko", ".ja")]
     for file in files:
         src = SRC / file
         dst = DST / file

@@ -6,21 +6,28 @@ import Foundation
 // scripts/sync_guide.py собирает GuideContent.kt и GuideContent.swift.
 // Поэтому гид не идёт через общий словарь t(): у каждой строки своя пара.
 
-/// Строка гида на трёх языках.
+/// Строка гида на пяти языках.
 struct GuideText: Equatable {
     let ru: String
     let en: String
     let hy: String
+    let ko: String
+    let ja: String
 
-    /// Без армянского перевода — английский текст.
-    init(ru: String, en: String, hy: String? = nil) {
+    /// Без армянского, корейского или японского перевода — английский текст.
+    init(ru: String, en: String, hy: String? = nil, ko: String? = nil, ja: String? = nil) {
         self.ru = ru
         self.en = en
         self.hy = hy ?? en
+        self.ko = ko ?? en
+        self.ja = ja ?? en
     }
 
     /// На выбранном языке интерфейса.
-    var text: String { L10n.shared.pick(ru: ru, en: en, hy: hy) }
+    var text: String { L10n.shared.pick(ru: ru, en: en, hy: hy, ko: ko, ja: ja) }
+
+    /// Все переводы сразу — для поиска по гиду.
+    var all: String { [ru, en, hy, ko, ja].joined(separator: " ") }
 }
 
 /// Куда ведёт кнопка темы «Открыть …».
@@ -84,7 +91,7 @@ enum Guide {
         Set(chapters.flatMap { c in c.topics.map { c.key($0) } })
     }
 
-    /// Поиск по темам на всех трёх языках: каждое слово запроса должно
+    /// Поиск по темам на всех языках: каждое слово запроса должно
     /// встретиться в заголовке, шагах или совете. Сначала — совпадения
     /// в заголовке.
     static func search(_ query: String) -> [GuideHit] {
@@ -93,10 +100,10 @@ enum Guide {
         var hits: [(hit: GuideHit, score: Int)] = []
         for c in chapters {
             for topic in c.topics {
-                let title = "\(topic.title.ru) \(topic.title.en) \(topic.title.hy)".lowercased()
-                var body = title + " " + c.title.ru + " " + c.title.en + " " + c.title.hy + " "
-                for step in topic.steps { body += step.ru + " " + step.en + " " + step.hy + " " }
-                if let tip = topic.tip { body += tip.ru + " " + tip.en + " " + tip.hy }
+                let title = topic.title.all.lowercased()
+                var body = title + " " + c.title.all + " "
+                for step in topic.steps { body += step.all + " " }
+                if let tip = topic.tip { body += tip.all }
                 body = body.lowercased()
                 if words.allSatisfy({ body.contains($0) }) {
                     hits.append((GuideHit(chapter: c, topic: topic), words.filter { title.contains($0) }.count))

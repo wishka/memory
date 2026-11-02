@@ -200,7 +200,8 @@ struct ChatScreen: View {
             },
             onCallBack: { record in
                 if let error = model.callBack(record) { notice = error }
-            }
+            },
+            onShared: { model.openShared($0) }
         )
     }
 
@@ -462,6 +463,8 @@ private struct Bubble: View {
     var onPost: (PostRef) -> Void = { _ in }
     /// Перезвонить по строке звонка.
     var onCallBack: (CallRecord) -> Void = { _ in }
+    /// Нажали на шапку целиком отправленного — открыть оригинал.
+    var onShared: (SharedFrom) -> Void = { _ in }
     @State private var menu = false
     @State private var reveal = false
 
@@ -516,6 +519,12 @@ private struct Bubble: View {
             VStack(alignment: .trailing, spacing: 6) {
                 // Кто написал (в группе) и «Переслано от»
                 heading
+                // Запись, история или PRISM целиком: чьё — шапкой, дальше всё как было
+                if let sh = message.shared {
+                    SharedHeader(shared: sh) { onShared(sh) }
+                        .frame(maxWidth: 270, alignment: .leading)
+                }
+                sharedArt
                 // Ответ на историю — сама история маленькой картинкой
                 if let ref = message.story {
                     StoryRefRow(ref: ref, mine: mine)
@@ -567,7 +576,7 @@ private struct Bubble: View {
                     ProductBubble(ref: ref) { onProduct(ref) }
                 }
                 VStack(alignment: .trailing, spacing: 2) {
-                    if !message.text.isEmpty {
+                    if !message.text.isEmpty && !storyArt {
                         Text(message.text)
                             .textStyle(.body)
                             .fixedSize(horizontal: false, vertical: true)
@@ -597,6 +606,31 @@ private struct Bubble: View {
             }
             if !mine { Spacer(minLength: 0) }
         }
+        }
+    }
+
+    /// Целиком отправленное без фото и видео: история — её фоном с текстом.
+    private var storyArt: Bool {
+        guard let sh = message.shared, message.attachments.isEmpty else { return false }
+        return sh.kind == SharedFrom.story
+    }
+
+    /// Без фото и видео: история — её фоном с текстом, демо-запись — её картинкой.
+    @ViewBuilder
+    private var sharedArt: some View {
+        if let sh = message.shared, message.attachments.isEmpty {
+            if sh.kind == SharedFrom.story {
+                let at = Date(timeIntervalSince1970: Double(sh.createdAt) / 1000)
+                let story = Story(id: 0, authorId: sh.authorId, createdAt: at, text: message.text,
+                                  bg: max(sh.bg, 0), seed: sh.seed)
+                StoryArt(story: story, textSize: 18)
+                    .frame(width: 200, height: 320)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else if sh.seed != 0 {
+                Nebula(seed: sh.seed)
+                    .frame(width: 270, height: 170)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
         }
     }
 
@@ -642,6 +676,59 @@ private struct Bubble: View {
             list.append(GlassAction(icon: .flag, title: t("Пожаловаться"), destructive: true, action: onReport))
         }
         return list
+    }
+}
+
+/// «Тимур · Запись» над целиком отправленным: значок по виду, чек-ин, музыка.
+private struct SharedHeader: View {
+    let shared: SharedFrom
+    let onTap: () -> Void
+
+    private var icon: LineIcon {
+        if shared.kind == SharedFrom.story { return .stories }
+        if shared.kind == SharedFrom.prism { return .prism }
+        return .feed
+    }
+
+    private var title: String {
+        let kind: String
+        if shared.kind == SharedFrom.story {
+            kind = t("История§story")
+        } else if shared.kind == SharedFrom.prism {
+            kind = "PRISM"
+        } else {
+            kind = t("Запись")
+        }
+        let name = shared.authorName.trimmingCharacters(in: .whitespaces)
+        let who: String = name.isEmpty ? "@" + shared.authorHandle : name
+        return who + " · " + kind
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Glyph(kind: icon, color: Palette.lilac, size: 16)
+                    Text(title).textStyle(.labelLarge, Palette.lilac).lineLimit(1)
+                }
+                if let c = shared.checkIn {
+                    CheckInBadge(checkIn: c)
+                }
+                if !shared.music.trimmingCharacters(in: .whitespaces).isEmpty {
+                    HStack(spacing: 6) {
+                        Glyph(kind: .music, color: Palette.inkRGB.opacity(0.75), size: 14)
+                        Text(shared.music).textStyle(.bodySmall, Palette.inkRGB.opacity(0.75)).lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.voidRGB.opacity(0.3))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(t("Открыть оригинал"))
     }
 }
 

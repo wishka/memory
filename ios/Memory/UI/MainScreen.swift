@@ -128,6 +128,8 @@ struct MainScreen: View {
                 switch share {
                 case .repost(let post): RepostSheet(model: model, post: post)
                 case .send(let post): SendToChatSheet(model: model, post: post)
+                case .prism(let prism):
+                    SharePrismSheet(model: model, prism: prism) { systemShare(prism) }
                 }
             }
         }
@@ -260,14 +262,29 @@ struct MainScreen: View {
                 let s = model.state
                 if let id = s.repostingPostId, let post = s.findPost(id) { return .repost(post) }
                 if let id = s.sharingPostId, let post = s.findPost(id) { return .send(post) }
+                if let id = s.sharingPrismId, let prism = s.prisms.first(where: { $0.id == id }) { return .prism(prism) }
                 return nil
             },
             set: {
-                if $0 == nil && (model.state.repostingPostId != nil || model.state.sharingPostId != nil) {
-                    model.closeRepost()
-                }
+                if $0 == nil && sharingAnything { model.closeRepost() }
             }
         )
+    }
+
+    private var sharingAnything: Bool {
+        let s = model.state
+        if s.repostingPostId != nil || s.sharingPostId != nil { return true }
+        // История отправляется из её просмотра (поверх всего) — своей шторкой там
+        return s.sharingPrismId != nil
+    }
+
+    /// PRISM — «Поделиться через…»: системное меню, когда шторка уже закрылась.
+    private func systemShare(_ prism: Prism) {
+        model.closeRepost()
+        let text = shareText(prism)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            sharing = SharePayload(items: [text])
+        }
     }
 
     /// Ссылка Memory — в приложении; остальные — в браузере.
@@ -430,11 +447,13 @@ struct MainScreen: View {
 private enum PostShare: Identifiable {
     case repost(Post)
     case send(Post)
+    case prism(Prism)
 
     var id: String {
         switch self {
         case .repost(let post): return "repost-\(post.id)"
         case .send(let post): return "send-\(post.id)"
+        case .prism(let prism): return "prism-\(prism.id)"
         }
     }
 }

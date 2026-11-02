@@ -325,6 +325,7 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, chats: List<Chat>, blocked: Boolean
                     onPost = { ref ->
                         if (!vm.openPostRef(ref)) Toast.makeText(context, t("Этой записи нет на этом телефоне — возможно, её удалили."), Toast.LENGTH_SHORT).show()
                     },
+                    onShared = { vm.openShared(it) },
                     onCallBack = { rec -> vm.callBack(rec)?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } },
                 )
             }
@@ -589,6 +590,8 @@ private fun Bubble(
     onProduct: (ProductRef) -> Unit,
     /** Нажали на запись в сообщении — открыть её. */
     onPost: (ru.wishka.memory.data.PostRef) -> Unit = {},
+    /** Нажали на шапку целиком отправленной записи, истории или PRISM — открыть оригинал. */
+    onShared: (ru.wishka.memory.data.SharedFrom) -> Unit = {},
     /** Перезвонить по строке звонка. */
     onCallBack: (ru.wishka.memory.data.CallRecord) -> Unit = {},
     /** В группе — кто написал (имя над пузырём). */
@@ -680,6 +683,18 @@ private fun Bubble(
                         Text(tf("Переслано от %s", from), style = MaterialTheme.typography.labelLarge, color = Palette.Lilac, maxLines = 1)
                     }
                 }
+                // Запись, история или PRISM целиком: чьё — шапкой, дальше всё как было
+                message.shared?.let { sh -> SharedHeader(sh) { onShared(sh) } }
+                // Без фото и видео: история — её фоном с текстом, демо-запись — её картинкой
+                val sharedArt = message.shared?.takeIf { message.attachments.isEmpty() }
+                if (sharedArt?.kind == ru.wishka.memory.data.SharedFrom.STORY) {
+                    ru.wishka.memory.ui.stories.StoryArt(
+                        ru.wishka.memory.data.Story(0, sharedArt.authorId, sharedArt.createdAt, text = message.text, bg = sharedArt.bg.coerceAtLeast(0), seed = sharedArt.seed),
+                        Modifier.width(200.dp).height(320.dp).clip(RoundedCornerShape(14.dp)), textSize = 18,
+                    )
+                } else if (sharedArt != null && sharedArt.seed != 0) {
+                    ru.wishka.memory.ui.components.Nebula(sharedArt.seed, Modifier.width(270.dp).height(170.dp).clip(RoundedCornerShape(14.dp)))
+                }
                 // Ответ на историю — сама история маленькой картинкой
                 message.story?.let { ref -> ru.wishka.memory.ui.components.StoryRefRow(ref, mine) }
                 // Запись, которой поделились
@@ -718,7 +733,7 @@ private fun Bubble(
                 message.place?.let { place -> PlaceBubble(place) { onPlace(place) } }
                 message.product?.let { ref -> ProductBubble(ref) { onProduct(ref) } }
                 Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) {
-                    if (message.text.isNotEmpty()) {
+                    if (message.text.isNotEmpty() && sharedArt?.kind != ru.wishka.memory.data.SharedFrom.STORY) {
                         Text(message.text, style = MaterialTheme.typography.bodyLarge, color = Palette.Ink)
                     }
                     Text(
@@ -843,6 +858,41 @@ private fun RequestBar(name: String, onAccept: () -> Unit, onDelete: () -> Unit,
             GlowButton(t("Принять"), onClick = onAccept)
             GhostButton(t("Удалить"), onClick = onDelete)
             GhostButton(t("Заблокировать"), onClick = onBlock)
+        }
+    }
+}
+
+/** «Тимур · Запись» над целиком отправленным: значок по виду, чек-ин, музыка. */
+@Composable
+private fun SharedHeader(sh: ru.wishka.memory.data.SharedFrom, onClick: () -> Unit) {
+    val (icon, kind) = when (sh.kind) {
+        ru.wishka.memory.data.SharedFrom.STORY -> LineIcon.Stories to t("История§story")
+        ru.wishka.memory.data.SharedFrom.PRISM -> LineIcon.Prism to "PRISM"
+        else -> LineIcon.Feed to t("Запись")
+    }
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Palette.Void.copy(alpha = 0.3f))
+            .clickable(onClickLabel = t("Открыть оригинал"), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Glyph(icon, Palette.Lilac, size = 16.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                listOf(sh.authorName.ifBlank { "@" + sh.authorHandle }, kind).joinToString(" · "),
+                style = MaterialTheme.typography.labelLarge, color = Palette.Lilac, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        sh.checkIn?.let { ru.wishka.memory.ui.components.CheckInBadge(it) }
+        if (sh.music.isNotBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Glyph(LineIcon.Music, Palette.Ink.copy(alpha = 0.75f), size = 14.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(sh.music, style = MaterialTheme.typography.bodySmall, color = Palette.Ink.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

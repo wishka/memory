@@ -99,7 +99,7 @@ object Stories {
         when {
             story.media?.kind == MediaKind.Video -> t("Видео")
             story.media != null -> t("Фото")
-            else -> t("История")
+            else -> t("История§story")
         }
     }
 

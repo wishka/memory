@@ -5,15 +5,17 @@ import ru.wishka.memory.i18n.L10n
 /**
  * Гид по Memory — справка внутри приложения: главы, темы, шаги.
  *
- * Текст лежит в docs/guide/guide.json сразу на трёх языках (ru, en, hy); из него
+ * Текст лежит в docs/guide/guide.json сразу на пяти языках (ru, en, hy, ko, ja); из него
  * scripts/sync_guide.py собирает GuideContent.kt и GuideContent.swift.
  * Поэтому гид не идёт через общий словарь t(): у каждой строки своя пара.
  */
-data class GuideText(val ru: String, val en: String, val hy: String = en) {
+data class GuideText(val ru: String, val en: String, val hy: String = en, val ko: String = en, val ja: String = en) {
     /** На выбранном языке интерфейса. */
     val text: String get() = when {
         L10n.english -> en
         L10n.armenian -> hy
+        L10n.korean -> ko
+        L10n.japanese -> ja
         else -> ru
     }
 }
@@ -74,12 +76,13 @@ object Guide {
         if (words.isEmpty()) return emptyList()
         val hits = chapters.flatMap { c ->
             c.topics.mapNotNull { t ->
-                val title = "${t.title.ru} ${t.title.en} ${t.title.hy}".lowercase()
+                val title = "${t.title.ru} ${t.title.en} ${t.title.hy} ${t.title.ko} ${t.title.ja}".lowercase()
                 val body = buildString {
                     append(title).append(' ')
                     append(c.title.ru).append(' ').append(c.title.en).append(' ').append(c.title.hy).append(' ')
-                    t.steps.forEach { append(it.ru).append(' ').append(it.en).append(' ').append(it.hy).append(' ') }
-                    t.tip?.let { append(it.ru).append(' ').append(it.en).append(' ').append(it.hy) }
+                    append(c.title.ko).append(' ').append(c.title.ja).append(' ')
+                    t.steps.forEach { append(it.ru).append(' ').append(it.en).append(' ').append(it.hy).append(' ').append(it.ko).append(' ').append(it.ja).append(' ') }
+                    t.tip?.let { append(it.ru).append(' ').append(it.en).append(' ').append(it.hy).append(' ').append(it.ko).append(' ').append(it.ja) }
                 }.lowercase()
                 if (words.all { it in body }) GuideHit(c, t) to words.count { it in title } else null
             }

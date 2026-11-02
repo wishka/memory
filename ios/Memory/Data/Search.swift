@@ -8,8 +8,19 @@ import Foundation
 /// как у NSString и NSRange (и как в Kotlin): по ним удобно красить
 /// NSAttributedString. То же — в Search.kt.
 enum Tags {
-    private static let tag = try! NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}_&/])#([\\p{L}\\p{N}_]{2,40})")
-    private static let mention = try! NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}_.@/])@([a-zA-Z0-9._]{3,20})(?<!\\.)")
+    // Знаки — и обычные, и полноширинные (＃, ＠): так их набирают японская и корейская клавиатуры
+    private static let tag = try! NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}_&/])[#＃]([\\p{L}\\p{N}_]{1,40})")
+    private static let mention = try! NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}_.@＠/])[@＠]([a-zA-Z0-9._]{3,20})(?<!\\.)")
+    private static let cjk = try! NSRegularExpression(pattern: "^[\\p{Han}\\p{Hangul}\\p{Hiragana}\\p{Katakana}]$")
+
+    /// Теги; однознаковый — только иероглиф или слог хангыля/каны: «#a» не тег, «#猫» — тег.
+    private static func tagMatches(_ text: String) -> [(range: NSRange, group: String)] {
+        matches(tag, text).filter { m in
+            let ns = m.group as NSString
+            if ns.length >= 2 { return true }
+            return cjk.firstMatch(in: m.group, range: NSRange(location: 0, length: ns.length)) != nil
+        }
+    }
     private static let url = try! NSRegularExpression(pattern: "https?://[^\\s]+")
 
     /// Совпадения: весь кусок и первая группа.
@@ -28,7 +39,7 @@ enum Tags {
 
     /// Теги текста без «#», строчными, без повторов: «#Закат #закат» → [закат].
     static func hashtags(_ text: String) -> [String] {
-        distinct(matches(tag, text).map { $0.group.lowercased() })
+        distinct(tagMatches(text).map { $0.group.lowercased() })
     }
 
     /// Логины, упомянутые в тексте, строчными, без повторов.
@@ -54,7 +65,7 @@ enum Tags {
             while let last = value.last, ".,)!?".contains(last) { value.removeLast() }
             return Span(start: m.range.location, end: m.range.location + value.utf16.count, kind: .url, value: value)
         }
-        let tags = matches(tag, text).map {
+        let tags = tagMatches(text).map {
             Span(start: $0.range.location, end: $0.range.location + $0.range.length, kind: .tag, value: $0.group.lowercased())
         }
         let mentions = matches(mention, text).map {
@@ -118,7 +129,9 @@ struct SearchResults: Equatable {
 /// телефоне; с сервером тот же интерфейс получит ответы оттуда.
 enum Search {
     private static func norm(_ s: String) -> String {
-        s.lowercased().replacingOccurrences(of: "ё", with: "е").trimmingCharacters(in: .whitespacesAndNewlines)
+        let plain = s.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let signs = plain.replacingOccurrences(of: "＃", with: "#").replacingOccurrences(of: "＠", with: "@")
+        return signs.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func dropPrefix(_ s: String, _ prefix: String) -> String {

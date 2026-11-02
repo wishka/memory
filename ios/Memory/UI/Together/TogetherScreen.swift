@@ -260,8 +260,11 @@ func bigNumber(_ value: Double) -> String {
     let n = Int64(value)
     let digits = String(n.magnitude)
     var out = ""
+    // По-английски, корейски и японски — разряды запятыми: 12,345
+    let l = L10n.shared
+    let sep: Character = l.english || l.eastAsian ? "," : " "
     for (i, ch) in digits.enumerated() {
-        if i > 0 && (digits.count - i) % 3 == 0 { out.append(" ") }
+        if i > 0 && (digits.count - i) % 3 == 0 { out.append(sep) }
         out.append(ch)
     }
     return (n < 0 ? "-" : "") + out

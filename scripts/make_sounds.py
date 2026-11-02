@@ -23,7 +23,7 @@ import wave
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "sounds"))
 
-from catalog import CAT, DEFAULTS, FAMILIES, FAMILIES_EN, FAMILIES_HY, HY_NAMES  # noqa: E402
+from catalog import CAT, DEFAULTS, FAMILIES, FAMILIES_EN, FAMILIES_HY, FAMILIES_JA, FAMILIES_KO, HY_NAMES, JA_NAMES, KO_NAMES  # noqa: E402
 
 RAW = ROOT / "app" / "src" / "main" / "res" / "raw"
 IOS = ROOT / "ios" / "Memory" / "Sounds"
@@ -35,7 +35,9 @@ STYLE_NAMES = {"glass": "Glass", "wood": "Wood", "pop": "Pop", "keys": "Keys", "
 KINDS = ["messages", "prism", "reactions", "follows", "groups", "friends", "recap"]
 SWIFT_KEYWORDS = {"switch", "default", "case", "class", "struct", "enum", "func", "let", "var", "in", "is", "as", "do", "if", "for", "while", "return", "repeat", "string"}
 # Свои звуки кончились — дальше звук телефона и тишина
-EXTRA = [("system", "Как в телефоне", "Phone default", "Ինչպես հեռախոսում"), ("silent", "Без звука", "Silent", "Առանց ձայնի")]
+EXTRA = [("system", "Как в телефоне", "Phone default", "Ինչպես հեռախոսում", "휴대폰 기본값", "端末の設定"), ("silent", "Без звука", "Silent", "Առանց ձայնի", "무음", "サイレント")]
+# «Телефон»: ru, en, hy, ko, ja
+PHONE = ("Телефон", "Phone", "Հեռախոս", "휴대폰", "端末")
 
 
 # Имена, которые в Kotlin путаются со стандартными
@@ -65,17 +67,19 @@ def kotlin():
         "import ru.wishka.memory.i18n.L10n",
         "",
         "/** Стили звуков — разделы в выборе звука. */",
-        "enum class SoundStyle(val id: String, private val ru: String, private val en: String, private val hy: String) {",
+        "enum class SoundStyle(val id: String, private val ru: String, private val en: String, private val hy: String, private val ko: String, private val ja: String) {",
     ]
     for f, (ru, _) in FAMILIES.items():
-        lines.append(f'    {STYLE_NAMES[f]}("{f}", "{esc(ru)}", "{esc(FAMILIES_EN[f])}", "{esc(FAMILIES_HY[f])}"),')
+        lines.append(f'    {STYLE_NAMES[f]}("{f}", "{esc(ru)}", "{esc(FAMILIES_EN[f])}", "{esc(FAMILIES_HY[f])}", "{esc(FAMILIES_KO[f])}", "{esc(FAMILIES_JA[f])}"),')
     lines += [
-        '    Phone("phone", "Телефон", "Phone", "Հեռախոս"),',
+        '    Phone("phone", ' + ", ".join(f'"{x}"' for x in PHONE) + '),',
         "    ;",
         "",
         "    val title: String get() = when {",
         "        L10n.english -> en",
         "        L10n.armenian -> hy",
+        "        L10n.korean -> ko",
+        "        L10n.japanese -> ja",
         "        else -> ru",
         "    }",
         "}",
@@ -84,18 +88,20 @@ def kotlin():
         " * Звуки уведомлений Memory. Файлы — res/raw/snd_<id>.ogg. free — доступен",
         " * без Memory+ (звук по умолчанию для вида доступен всегда).",
         " */",
-        "enum class NotifySound(val id: String, private val ru: String, private val en: String, private val hy: String, val style: SoundStyle, val free: Boolean) {",
+        "enum class NotifySound(val id: String, private val ru: String, private val en: String, private val hy: String, private val ko: String, private val ja: String, val style: SoundStyle, val free: Boolean) {",
     ]
     for c in CAT:
-        lines.append(f'    {kt_name(c["id"])}("{c["id"]}", "{esc(c["ru"])}", "{esc(c["en"])}", "{esc(HY_NAMES[c["id"]])}", SoundStyle.{STYLE_NAMES[c["family"]]}, {str(c["free"]).lower()}),')
-    for i, ru, en, hy in EXTRA:
-        lines.append(f'    {kt_name(i)}("{i}", "{ru}", "{en}", "{hy}", SoundStyle.Phone, true),')
+        lines.append(f'    {kt_name(c["id"])}("{c["id"]}", "{esc(c["ru"])}", "{esc(c["en"])}", "{esc(HY_NAMES[c["id"]])}", "{esc(KO_NAMES[c["id"]])}", "{esc(JA_NAMES[c["id"]])}", SoundStyle.{STYLE_NAMES[c["family"]]}, {str(c["free"]).lower()}),')
+    for i, ru, en, hy, ko, ja in EXTRA:
+        lines.append(f'    {kt_name(i)}("{i}", "{ru}", "{en}", "{hy}", "{ko}", "{ja}", SoundStyle.Phone, true),')
     lines += [
         "    ;",
         "",
         "    val title: String get() = when {",
         "        L10n.english -> en",
         "        L10n.armenian -> hy",
+        "        L10n.korean -> ko",
+        "        L10n.japanese -> ja",
         "        else -> ru",
         "    }",
         "",
@@ -143,9 +149,9 @@ def swift():
     ]
     for f, (ru, _) in FAMILIES.items():
         name = STYLE_NAMES[f][:1].lower() + STYLE_NAMES[f][1:]
-        lines.append(f'        case .{name}: return L10n.shared.pick(ru: "{esc(ru)}", en: "{esc(FAMILIES_EN[f])}", hy: "{esc(FAMILIES_HY[f])}")')
+        lines.append(f'        case .{name}: return L10n.shared.pick(ru: "{esc(ru)}", en: "{esc(FAMILIES_EN[f])}", hy: "{esc(FAMILIES_HY[f])}", ko: "{esc(FAMILIES_KO[f])}", ja: "{esc(FAMILIES_JA[f])}")')
     lines += [
-        '        case .phone: return L10n.shared.pick(ru: "Телефон", en: "Phone", hy: "Հեռախոս")',
+        '        case .phone: return L10n.shared.pick(ru: "%s", en: "%s", hy: "%s", ko: "%s", ja: "%s")' % PHONE,
         "        }",
         "    }",
         "}",
@@ -156,14 +162,14 @@ def swift():
     ]
     for c in CAT:
         lines.append(f'    case {swift_case(c["id"])} = "{c["id"]}"')
-    for i, _, _, _ in EXTRA:
+    for i, *_ in EXTRA:
         lines.append(f'    case {i} = "{i}"')
-    lines += ["", "    var id: String { rawValue }", "", "    private var names: (ru: String, en: String, hy: String) {", "        switch self {"]
+    lines += ["", "    var id: String { rawValue }", "", "    private var names: (ru: String, en: String, hy: String, ko: String, ja: String) {", "        switch self {"]
     for c in CAT:
-        lines.append(f'        case .{swift_case(c["id"])}: return ("{esc(c["ru"])}", "{esc(c["en"])}", "{esc(HY_NAMES[c["id"]])}")')
-    for i, ru, en, hy in EXTRA:
-        lines.append(f'        case .{i}: return ("{ru}", "{en}", "{hy}")')
-    lines += ["        }", "    }", "", "    var title: String { L10n.shared.pick(ru: names.ru, en: names.en, hy: names.hy) }", "", "    var style: SoundStyle {", "        switch self {"]
+        lines.append(f'        case .{swift_case(c["id"])}: return ("{esc(c["ru"])}", "{esc(c["en"])}", "{esc(HY_NAMES[c["id"]])}", "{esc(KO_NAMES[c["id"]])}", "{esc(JA_NAMES[c["id"]])}")')
+    for i, ru, en, hy, ko, ja in EXTRA:
+        lines.append(f'        case .{i}: return ("{ru}", "{en}", "{hy}", "{ko}", "{ja}")')
+    lines += ["        }", "    }", "", "    var title: String { L10n.shared.pick(ru: names.ru, en: names.en, hy: names.hy, ko: names.ko, ja: names.ja) }", "", "    var style: SoundStyle {", "        switch self {"]
     by_style = {}
     for c in CAT:
         by_style.setdefault(c["family"], []).append("." + swift_case(c["id"]))
