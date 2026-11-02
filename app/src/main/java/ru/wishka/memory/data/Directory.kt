@@ -54,6 +54,7 @@ object Directory {
             bio = if (o.has("bio")) o.optString("bio") else old?.bio.orEmpty(),
             hue = if (o.has("hue")) o.optDouble("hue", 0.5).toFloat() else old?.hue ?: 0.5f,
             city = if (o.has("city")) o.optString("city") else old?.city.orEmpty(),
+            closed = if (o.has("closed")) o.optBoolean("closed") else old?.closed ?: false,
         )
         val key = o.optString("publicKey")
         val changed = old != user || (key.isNotEmpty() && keys[id] != key)

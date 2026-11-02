@@ -218,7 +218,7 @@ final class Round21Tests: XCTestCase {
         XCTAssertTrue(Search.posts(word, vm.state.posts).contains { $0.repostOf != nil })
     }
 
-    func testSendPostToChatLeavesCard() throws {
+    func testSendPostToChatSendsWhole() throws {
         let vm = makeModel()
         let post = try XCTUnwrap(vm.state.feed.first)
         let chat = try XCTUnwrap(vm.state.chats.first)
@@ -226,9 +226,14 @@ final class Round21Tests: XCTestCase {
         XCTAssertEqual(post.id, vm.state.sharingPostId)
         vm.sendPostToChat(post.id, chat.id, "Смотри")
         XCTAssertNil(vm.state.sharingPostId)
-        let m = try XCTUnwrap(vm.state.chats.first { $0.id == chat.id }?.messages.last)
-        XCTAssertEqual(post.id, m.post?.postId)
-        XCTAssertEqual("Смотри", m.text)
+        // Сначала свои слова, затем сама запись целиком (раунд 30)
+        let messages = try XCTUnwrap(vm.state.chats.first { $0.id == chat.id }?.messages)
+        XCTAssertGreaterThanOrEqual(messages.count, 2)
+        let caption = messages[messages.count - 2]
+        let m = messages[messages.count - 1]
+        XCTAssertEqual("Смотри", caption.text)
+        XCTAssertEqual(post.id, m.shared?.sourceId)
+        XCTAssertEqual(post.text, m.text)
         XCTAssertTrue(!vm.back() || vm.state.sharingPostId == nil)
         // Шторки репоста и «в чат» — одна за раз, «назад» закрывает
         vm.openRepost(post.id)

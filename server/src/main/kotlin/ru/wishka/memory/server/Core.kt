@@ -210,7 +210,8 @@ class Core(
     }
 
     private fun authorInfo(id: Int): JSONObject? = store.user(id)?.let { u ->
-        JSONObject().put("id", u.id).put("name", u.name).put("handle", u.login).put("hue", u.hue.toDouble())
+        // closed — закрытый профиль: его записи нельзя переслать целиком другим
+        JSONObject().put("id", u.id).put("name", u.name).put("handle", u.login).put("hue", u.hue.toDouble()).put("closed", u.closed)
     }
 
     // ── Маршруты ─────────────────────────────────────────────────────

@@ -88,6 +88,9 @@ enum Directory {
         u.bio = o["bio"] != nil ? Json.string(o, "bio") : (old?.bio ?? "")
         u.hue = o["hue"] != nil ? Json.double(o, "hue", 0.5) : (old?.hue ?? 0.5)
         u.city = o["city"] != nil ? Json.string(o, "city") : (old?.city ?? "")
+        // Закрытый профиль: записи и истории — только друзьям (сервер присылает в authorInfo)
+        let closed: Bool = o["closed"] != nil ? Json.bool(o, "closed") : (old?.closed ?? false)
+        u.closedFlag = closed ? true : nil
         return u
     }
 

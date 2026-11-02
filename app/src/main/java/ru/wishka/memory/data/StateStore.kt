@@ -584,6 +584,12 @@ class StateStore(private val context: Context) {
             .put("story", m.story?.let { storyRef(it) } ?: JSONObject.NULL)
             .put("post", m.post?.let { postRef(it) } ?: JSONObject.NULL)
             .put("call", m.call?.let { call(it) } ?: JSONObject.NULL)
+            .put("shared", m.shared?.let { sh ->
+                JSONObject().put("kind", sh.kind).put("sourceId", sh.sourceId).put("authorId", Directory.remote(sh.authorId))
+                    .put("authorName", sh.authorName).put("authorHandle", sh.authorHandle).put("createdAt", sh.createdAt)
+                    .put("checkIn", sh.checkIn?.let { checkIn(it) } ?: JSONObject.NULL)
+                    .put("music", sh.music).put("bg", sh.bg).put("seed", sh.seed)
+            } ?: JSONObject.NULL)
             .put("pending", m.pending)
             .put("authorId", m.authorId).put("delivered", m.delivered).put("readBy", JSONArray(m.readBy)).put("sentAt", m.sentAt)
 
@@ -604,6 +610,14 @@ class StateStore(private val context: Context) {
             story = o.optJSONObject("story")?.let { storyRef(it) },
             post = o.optJSONObject("post")?.let { postRef(it) },
             call = o.optJSONObject("call")?.let { call(it) },
+            shared = o.optJSONObject("shared")?.let { sh ->
+                SharedFrom(
+                    sh.optString("kind"), sh.optLong("sourceId"), Directory.local(sh.optInt("authorId")),
+                    sh.optString("authorName"), sh.optString("authorHandle"), sh.optLong("createdAt"),
+                    checkIn = sh.optJSONObject("checkIn")?.let { runCatching { checkIn(it) }.getOrNull() },
+                    music = sh.optString("music"), bg = sh.optInt("bg", -1), seed = sh.optInt("seed"),
+                )
+            },
             pending = o.optBoolean("pending"),
             authorId = Directory.local(o.optInt("authorId")),
             delivered = o.optBoolean("delivered"),

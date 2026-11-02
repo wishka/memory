@@ -33,6 +33,7 @@ struct PrismScreen: View {
                             onAuthor: { model.openPerson(prism.author.id) },
                             onFriend: { model.toggleFriend(prism.author.id) },
                             onComments: { model.openPrismComments(prism.id) },
+                            onShare: { model.openSharePrism(prism.id) },
                             onSave: { model.togglePrismSave(prism.id) },
                             mine: prism.author.id == state.me.id && prism.video != nil,
                             onDelete: { confirmDelete = prism },
@@ -121,6 +122,8 @@ private struct PrismPage: View {
     let onAuthor: () -> Void
     let onFriend: () -> Void
     let onComments: () -> Void
+    /// «Поделиться»: «Личное», переписки или системное меню.
+    let onShare: () -> Void
     let onSave: () -> Void
     let mine: Bool
     let onDelete: () -> Void
@@ -270,7 +273,7 @@ private struct PrismPage: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(spoken(.comment, compact(prism.comments)))
-            ShareLink(item: shareText(prism)) {
+            Button(action: onShare) {
                 sideLabel(.share, t("Поделиться"))
             }
             .buttonStyle(.plain)
