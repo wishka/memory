@@ -104,7 +104,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | tee build/xcodebuild-device.log
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ios-reports
