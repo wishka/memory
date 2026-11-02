@@ -162,7 +162,7 @@ struct SendToChatSheet: View {
 
     var body: some View {
         let others = model.canShareToOthers(SharedFrom.post, post.author.id, closed: post.author.closed)
-        ShareSheet(model: model, others: others) { chatId, text in
+        SendTargetSheet(model: model, others: others) { chatId, text in
             model.sendPostToChat(post.id, chatId, text)
         }
     }
@@ -175,7 +175,7 @@ struct ShareStorySheet: View {
 
     var body: some View {
         let others = model.canShareToOthers(SharedFrom.story, story.authorId, closed: false)
-        ShareSheet(model: model, others: others) { chatId, text in
+        SendTargetSheet(model: model, others: others) { chatId, text in
             model.sendStoryToChat(story.id, chatId, text)
         }
     }
@@ -189,7 +189,7 @@ struct SharePrismSheet: View {
 
     var body: some View {
         let others = model.canShareToOthers(SharedFrom.prism, prism.author.id, closed: prism.author.closed)
-        ShareSheet(model: model, others: others, onSystemShare: onSystemShare) { chatId, text in
+        SendTargetSheet(model: model, others: others, onSystemShare: onSystemShare) { chatId, text in
             model.sendPrismToChat(prism.id, chatId, text)
         }
     }
@@ -197,7 +197,7 @@ struct SharePrismSheet: View {
 
 /// Куда отправить целиком: первая строка — «Личное», ниже переписки (если
 /// можно показывать другим: закрытый профиль и чужие истории — только себе).
-private struct ShareSheet: View {
+private struct SendTargetSheet: View {
     let model: AppModel
     let others: Bool
     var onSystemShare: (() -> Void)? = nil
