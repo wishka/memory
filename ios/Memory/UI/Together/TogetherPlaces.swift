@@ -463,12 +463,28 @@ private let outingFormatterHy: DateFormatter = {
     return f
 }()
 
+private let outingFormatterKo: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "ko_KR")
+    f.dateFormat = "M월 d일 EEEE · HH:mm"
+    return f
+}()
+
+private let outingFormatterJa: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "ja_JP")
+    f.dateFormat = "M月d日(EEE) HH:mm"
+    return f
+}()
+
 /// «суббота, 17 октября · 11:00».
 func outingTime(_ date: Date) -> String {
     let f: DateFormatter
     switch L10n.shared.lang {
     case .en: f = outingFormatterEn
     case .hy: f = outingFormatterHy
+    case .ko: f = outingFormatterKo
+    case .ja: f = outingFormatterJa
     default: f = outingFormatterRu
     }
     return f.string(from: date)

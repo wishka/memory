@@ -242,9 +242,10 @@ internal fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** «734 210» — с разрядами. */
+/** «734 210» — с разрядами; по-английски, корейски и японски — «734,210». */
 internal fun bigNumber(value: Double): String =
-    NumberFormat.getIntegerInstance(Locale("ru")).format(value.toLong()).replace(' ', ' ')
+    if (ru.wishka.memory.i18n.L10n.english || ru.wishka.memory.i18n.L10n.eastAsian) NumberFormat.getIntegerInstance(Locale.US).format(value.toLong())
+    else NumberFormat.getIntegerInstance(Locale("ru")).format(value.toLong()).replace(' ', ' ')
 
 /** Круглый значок-эмодзи. */
 @Composable

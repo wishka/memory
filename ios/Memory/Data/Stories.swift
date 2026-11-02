@@ -238,7 +238,7 @@ enum Stories {
         if !text.isEmpty { return text }
         if story.media?.kind == .video { return t("Видео") }
         if story.media != nil { return t("Фото") }
-        return t("История")
+        return t("История§story")
     }
 
     static func ref(_ story: Story) -> StoryRef {

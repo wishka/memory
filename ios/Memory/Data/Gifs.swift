@@ -12,6 +12,16 @@ struct BuiltInGif: Identifiable, Equatable {
 }
 
 enum Gifs {
+    /// Язык поиска GIPHY: английский, корейский, японский — свой; иначе (и армянский) — русский.
+    static var giphyLang: String {
+        switch L10n.shared.lang {
+        case .en: return "en"
+        case .ko: return "ko"
+        case .ja: return "ja"
+        default: return "ru"
+        }
+    }
+
     /// В том же порядке, что в scripts/media_assets.py.
     static let builtIn: [BuiltInGif] = [
         BuiltInGif(id: "hello", ru: "Привет!"), BuiltInGif(id: "thanks", ru: "Спасибо"), BuiltInGif(id: "love", ru: "Люблю"),
@@ -96,7 +106,7 @@ enum Giphy {
         ]
         if !q.isEmpty {
             items.append(URLQueryItem(name: "q", value: q))
-            items.append(URLQueryItem(name: "lang", value: "ru"))
+            items.append(URLQueryItem(name: "lang", value: Gifs.giphyLang))
         }
         c.queryItems = items
         guard let url = c.url, let data = await get(url) else { return .failure("network") }

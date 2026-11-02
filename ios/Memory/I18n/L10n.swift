@@ -1,9 +1,10 @@
 import Foundation
 import Observation
 
-/// Язык приложения: как в системе телефона, русский, английский или армянский.
+/// Язык приложения: как в системе телефона, русский, английский, армянский,
+/// корейский или японский.
 enum Lang: String, CaseIterable, Identifiable {
-    case system, ru, en, hy
+    case system, ru, en, hy, ko, ja
 
     var id: String { rawValue }
 
@@ -14,6 +15,8 @@ enum Lang: String, CaseIterable, Identifiable {
         case .ru: return "Русский"
         case .en: return "English"
         case .hy: return "Հայերեն"
+        case .ko: return "한국어"
+        case .ja: return "日本語"
         }
     }
 }
@@ -23,8 +26,8 @@ enum Lang: String, CaseIterable, Identifiable {
 /// экране входа.
 ///
 /// Строки в коде — по-русски; t() возвращает английский вариант из
-/// словаря `english` или армянский из словаря `armenian`, если выбран
-/// английский или армянский. Класс наблюдаемый: смена
+/// словаря `english`, армянский из `armenian`, корейский из `korean` или
+/// японский из `japanese` (нет перевода — английский). Класс наблюдаемый: смена
 /// языка в настройках сразу перерисовывает экраны. Тексты людей (записи,
 /// сообщения, имена) не переводятся — только интерфейс.
 @Observable
@@ -54,6 +57,8 @@ final class L10n {
     var lang: Lang {
         guard choice == .system else { return choice }
         if systemLanguage == "hy" { return .hy }
+        if systemLanguage == "ko" { return .ko }
+        if systemLanguage == "ja" { return .ja }
         return Self.russianSpeaking.contains(systemLanguage) ? .ru : .en
     }
 
@@ -61,20 +66,32 @@ final class L10n {
 
     var armenian: Bool { lang == .hy }
 
+    var korean: Bool { lang == .ko }
+
+    var japanese: Bool { lang == .ja }
+
+    /// Корейский или японский: счёт десятками тысяч, точка в числах, единицы GB/MB.
+    var eastAsian: Bool { korean || japanese }
+
     /// Локаль для дат и чисел.
     var locale: Locale {
         switch lang {
         case .en: return Locale(identifier: "en_US")
         case .hy: return Locale(identifier: "hy_AM")
+        case .ko: return Locale(identifier: "ko_KR")
+        case .ja: return Locale(identifier: "ja_JP")
         default: return Locale(identifier: "ru")
         }
     }
 
-    /// Готовая строка на одном из трёх языков (каталоги, гид).
-    func pick(ru: String, en: String, hy: String) -> String {
+    /// Готовая строка на одном из языков (каталоги, гид); без корейского
+    /// или японского варианта — английский.
+    func pick(ru: String, en: String, hy: String, ko: String? = nil, ja: String? = nil) -> String {
         switch lang {
         case .en: return en
         case .hy: return hy
+        case .ko: return ko ?? en
+        case .ja: return ja ?? en
         default: return ru
         }
     }
@@ -93,13 +110,20 @@ final class L10n {
 }
 
 /// Строка интерфейса на выбранном языке.
+/// Ключ может нести смысл после «§» («История§story»): по-русски — часть до него.
 func t(_ ru: String) -> String {
+    let plain: String = ru.split(separator: contextMark, maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ru
     switch L10n.shared.lang {
-    case .en: return english[ru] ?? ru
-    case .hy: return armenian[ru] ?? ru
-    default: return ru
+    case .en: return english[ru] ?? plain
+    case .hy: return armenian[ru] ?? plain
+    case .ko: return korean[ru] ?? english[ru] ?? plain
+    case .ja: return japanese[ru] ?? english[ru] ?? plain
+    default: return plain
     }
 }
+
+/// Разделитель смысла в ключе словаря: «История§story».
+let contextMark: Character = "§"
 
 /// Строка с подстановками: tf("Вы в %s", x) — каждое %s по порядку.
 func tf(_ ru: String, _ args: Any...) -> String {
