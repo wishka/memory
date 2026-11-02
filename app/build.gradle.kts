@@ -173,7 +173,7 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
 
     // Сеть: запросы к серверу Memory (data/net, net/AndroidNet.kt)
-    implementation("com.squareup.okhttp3:okhttp:5.5.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Отправка, пока приложение закрыто (net/NetWorker.kt)
     implementation("androidx.work:work-runtime-ktx:2.12.0")
 
