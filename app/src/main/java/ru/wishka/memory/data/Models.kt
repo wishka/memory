@@ -206,7 +206,36 @@ data class Message(
     val readBy: List<Int> = emptyList(),
     /** Когда сервер принял (мс) — по нему «прочитано до». 0 — ещё не на сервере. */
     val sentAt: Long = 0,
+    /**
+     * Запись, история или PRISM, отправленные целиком: текст — в text, фото и
+     * видео — копиями в attachments, опрос — в poll, место — в place; здесь —
+     * чьё это и что ещё (чек-ин, музыка, фон). null — обычное сообщение.
+     */
+    val shared: SharedFrom? = null,
 )
+
+/** Откуда целиком взятое в сообщении: kind — "post", "story" или "prism"; sourceId — номер оригинала. */
+data class SharedFrom(
+    val kind: String,
+    val sourceId: Long,
+    val authorId: Int,
+    val authorName: String,
+    val authorHandle: String = "",
+    val createdAt: Long = 0,
+    val checkIn: CheckIn? = null,
+    /** PRISM: что звучит. */
+    val music: String = "",
+    /** Текстовая история: номер фона; -1 — нет. */
+    val bg: Int = -1,
+    /** Картинка записи без фото (туманность). */
+    val seed: Int = 0,
+) {
+    companion object {
+        const val POST = "post"
+        const val STORY = "story"
+        const val PRISM = "prism"
+    }
+}
 
 /**
  * Товар в сообщении: копия названия, цены и фото на момент вопроса — чтобы
@@ -302,6 +331,8 @@ fun plural(n: Int, one: String, few: String, many: String): String {
     if (L10n.english) return "$n ${t(if (n == 1) one else many)}"
     // По-армянски после числа — единственное число: «5 գրառում»
     if (L10n.armenian) return "$n ${t(one)}"
+    // По-корейски и по-японски форм числа нет
+    if (L10n.eastAsian) return "$n ${t(one)}"
     val mod10 = n % 10
     val mod100 = n % 100
     val word = when {

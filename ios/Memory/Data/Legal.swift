@@ -44,13 +44,15 @@ enum LegalDoc: String, CaseIterable, Identifiable {
     var title: String { t(ru) }
 
     /// Файл на языке интерфейса: terms.hy.md (армянский — основная редакция),
-    /// terms.md (русский), terms.en.md (английский).
+    /// terms.md (русский), terms.en.md (английский), terms.ko.md, terms.ja.md.
     var file: String { fileFor(L10n.shared.lang) }
 
     func fileFor(_ lang: Lang) -> String {
         switch lang {
         case .hy: return "\(id).hy.md"
         case .en: return "\(id).en.md"
+        case .ko: return "\(id).ko.md"
+        case .ja: return "\(id).ja.md"
         default: return "\(id).md"
         }
     }

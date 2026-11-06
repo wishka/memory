@@ -246,8 +246,8 @@ fun StoryViewerScreen(vm: AppViewModel, state: UiState) {
 
     // Таймер: 5 секунд на историю (видео — 15), пауза — при удержании, наборе ответа и в меню
     val total = if (story.media?.kind == MediaKind.Video) 15_000L else Stories.SHOW_MS
-    LaunchedEffect(story.id, paused, typing, menu, addingTo, state.storyViewersOf) {
-        if (paused || typing || menu || addingTo || state.storyViewersOf != null) return@LaunchedEffect
+    LaunchedEffect(story.id, paused, typing, menu, addingTo, state.storyViewersOf, state.sharingStoryId) {
+        if (paused || typing || menu || addingTo || state.storyViewersOf != null || state.sharingStoryId != null) return@LaunchedEffect
         while (progress < 1f) {
             delay(50)
             progress = (progress + 50f / total).coerceAtMost(1f)
@@ -321,6 +321,7 @@ fun StoryViewerScreen(vm: AppViewModel, state: UiState) {
             }
             Spacer(Modifier.weight(1f))
             if (mine) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier
                         .padding(16.dp)
@@ -337,6 +338,12 @@ fun StoryViewerScreen(vm: AppViewModel, state: UiState) {
                         style = MaterialTheme.typography.labelLarge, color = Palette.OnMedia,
                     )
                 }
+                Spacer(Modifier.weight(1f))
+                Box(
+                    Modifier.padding(end = 12.dp).size(44.dp).clip(CircleShape).clickable(onClickLabel = t("Отправить"), role = Role.Button) { vm.openShareStory(story.id) },
+                    contentAlignment = Alignment.Center,
+                ) { Glyph(LineIcon.Share, Palette.OnMedia, description = t("Отправить")) }
+              }
             } else {
                 val liked = story.views.any { it.userId == state.me.id && it.liked }
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -359,6 +366,10 @@ fun StoryViewerScreen(vm: AppViewModel, state: UiState) {
                             Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { vm.likeStory(story.id) },
                             contentAlignment = Alignment.Center,
                         ) { Glyph(if (liked) LineIcon.HeartFilled else LineIcon.Heart, if (liked) Palette.PearlPink else Palette.OnMedia, description = t("Сердечко")) }
+                        Box(
+                            Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("Отправить"), role = Role.Button) { vm.openShareStory(story.id) },
+                            contentAlignment = Alignment.Center,
+                        ) { Glyph(LineIcon.Share, Palette.OnMedia, description = t("Отправить")) }
                     }
                 }
             }

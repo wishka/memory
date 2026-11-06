@@ -29,9 +29,15 @@ struct PlusBadge: View {
 /// Дата окончания: «16 октября».
 private func premiumDateTitle(_ date: Date) -> String {
     let f = DateFormatter()
-    let english = L10n.shared.english
-    f.locale = L10n.shared.locale
-    f.dateFormat = english ? "MMMM d" : "d MMMM"
+    let l = L10n.shared
+    f.locale = l.locale
+    if l.korean {
+        f.dateFormat = "M월 d일"
+    } else if l.japanese {
+        f.dateFormat = "M月d日"
+    } else {
+        f.dateFormat = l.english ? "MMMM d" : "d MMMM"
+    }
     return f.string(from: date)
 }
 

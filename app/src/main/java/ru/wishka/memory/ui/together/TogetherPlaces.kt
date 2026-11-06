@@ -301,6 +301,8 @@ internal fun outingTime(ms: Long): String =
     when {
         ru.wishka.memory.i18n.L10n.english -> SimpleDateFormat("EEEE, MMMM d · HH:mm", Locale.US)
         ru.wishka.memory.i18n.L10n.armenian -> SimpleDateFormat("EEEE, d MMMM · HH:mm", Locale("hy", "AM"))
+        ru.wishka.memory.i18n.L10n.korean -> SimpleDateFormat("M월 d일 EEEE · HH:mm", Locale.KOREA)
+        ru.wishka.memory.i18n.L10n.japanese -> SimpleDateFormat("M月d日(EEE) HH:mm", Locale.JAPAN)
         else -> dateFormat
     }.format(Date(ms))
 

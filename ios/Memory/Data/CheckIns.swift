@@ -124,7 +124,8 @@ func amountNumber(_ value: Double) -> String {
     var text = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), value)
     while text.hasSuffix("0") { text.removeLast() }
     if text.hasSuffix(".") { text.removeLast() }
-    return L10n.shared.english ? text : text.replacingOccurrences(of: ".", with: ",")
+    let point = L10n.shared.english || L10n.shared.eastAsian
+    return point ? text : text.replacingOccurrences(of: ".", with: ",")
 }
 
 /// Что считается в Итогах.

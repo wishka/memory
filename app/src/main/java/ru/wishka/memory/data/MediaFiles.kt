@@ -245,10 +245,10 @@ object MediaFiles {
 
 /** «2,4 МБ» — размер документа. */
 fun sizeTitle(bytes: Long): String {
-    val en = ru.wishka.memory.i18n.L10n.english
+    val en = ru.wishka.memory.i18n.L10n.english || ru.wishka.memory.i18n.L10n.eastAsian
     val hy = ru.wishka.memory.i18n.L10n.armenian
     val locale = ru.wishka.memory.i18n.L10n.locale
-    // Единицы: GB/MB/KB по-английски, ԳԲ/ՄԲ/ԿԲ по-армянски, ГБ/МБ/КБ по-русски
+    // Единицы: GB/MB/KB по-английски, корейски и японски, ԳԲ/ՄԲ/ԿԲ по-армянски, ГБ/МБ/КБ по-русски
     val (gb, mb, kb, b) = when {
         en -> listOf("GB", "MB", "KB", "B")
         hy -> listOf("ԳԲ", "ՄԲ", "ԿԲ", "Բ")

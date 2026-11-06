@@ -198,7 +198,7 @@ class Round21Test {
     }
 
     @Test
-    fun sendPostToChatLeavesCard() {
+    fun sendPostToChatSendsWhole() {
         val vm = vm()
         val post = vm.state.value.feed.first()
         val chat = vm.state.value.chats.first()
@@ -206,9 +206,11 @@ class Round21Test {
         assertEquals(post.id, vm.state.value.sharingPostId)
         vm.sendPostToChat(post.id, chat.id, "Смотри")
         assertNull(vm.state.value.sharingPostId)
-        val m = vm.state.value.chats.first { it.id == chat.id }.messages.last()
-        assertEquals(post.id, m.post?.postId)
-        assertEquals("Смотри", m.text)
+        // Сначала свои слова, затем сама запись целиком (раунд 30)
+        val (caption, m) = vm.state.value.chats.first { it.id == chat.id }.messages.takeLast(2)
+        assertEquals("Смотри", caption.text)
+        assertEquals(post.id, m.shared?.sourceId)
+        assertEquals(post.text, m.text)
         assertTrue(vm.back().not() || vm.state.value.sharingPostId == null)
     }
 

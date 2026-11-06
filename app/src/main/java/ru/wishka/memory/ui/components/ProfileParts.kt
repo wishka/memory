@@ -46,6 +46,15 @@ fun compact(n: Int): String {
         n >= 1_000 -> String.format(java.util.Locale.US, "%.1fK", n / 1000f)
         else -> n.toString()
     }
+    // Корейский и японский считают десятками тысяч: 1,2만 / 1.2万, 120万
+    if (ru.wishka.memory.i18n.L10n.eastAsian) {
+        val man = if (ru.wishka.memory.i18n.L10n.korean) "만" else "万"
+        return when {
+            n >= 100_000 -> "${n / 10_000}$man"
+            n >= 10_000 -> String.format(java.util.Locale.US, "%.1f", n / 10_000f).removeSuffix(".0") + man
+            else -> String.format(java.util.Locale.US, "%,d", n)
+        }
+    }
     return when {
         n >= 1_000_000 -> String.format(java.util.Locale("ru"), t("%.1f млн"), n / 1_000_000f)
         n >= 10_000 -> tf("%s тыс.", n / 1000)

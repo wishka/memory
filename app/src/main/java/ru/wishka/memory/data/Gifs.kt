@@ -82,12 +82,20 @@ object Giphy {
         }
     }
 
+    /** Язык запроса GIPHY — язык интерфейса (армянского у GIPHY нет — русский, как раньше). */
+    private fun searchLang(): String = when (ru.wishka.memory.i18n.L10n.lang) {
+        ru.wishka.memory.i18n.Lang.En -> "en"
+        ru.wishka.memory.i18n.Lang.Ko -> "ko"
+        ru.wishka.memory.i18n.Lang.Ja -> "ja"
+        else -> "ru"
+    }
+
     /** Пустой запрос — популярное сейчас. Вызывать не в главном потоке. */
     fun search(query: String, offset: Int = 0): GiphyResult {
         if (!available) return GiphyResult.Failure("no-key")
         val q = query.trim()
         val url = if (q.isEmpty()) "${API}trending?api_key=$key&limit=24&offset=$offset&rating=pg-13"
-        else "${API}search?api_key=$key&q=${URLEncoder.encode(q, "UTF-8")}&limit=24&offset=$offset&rating=pg-13&lang=ru"
+        else "${API}search?api_key=$key&q=${URLEncoder.encode(q, "UTF-8")}&limit=24&offset=$offset&rating=pg-13&lang=${searchLang()}"
         return try { GiphyResult.Gifs(parse(get(url))) } catch (e: Exception) { GiphyResult.Failure(e.message.orEmpty()) }
     }
 

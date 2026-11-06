@@ -622,3 +622,12 @@ FAMILIES = {
     "minimal": ("Минимал", "Почти незаметные — тик, тап, пинг"),
     "nature": ("Природа", "Капля, птичка, колокольчики, струна"),
 }
+
+# Корейские и японские названия звуков и стилей
+KO_NAMES = {'crystal': '크리스털', 'stardust': '별가루', 'moon': '달', 'prism': '프리즘', 'droplet': '빛방울', 'comet': '혜성', 'nebula': '성운', 'orbit': '궤도', 'marimba': '마림바', 'marimba3': '마림바: 세 음', 'kalimba': '칼림바', 'vibes': '비브라폰', 'bamboo': '대나무', 'handpan': '핸드팬', 'xylophone': '실로폰', 'musicbox': '오르골', 'pop': '팝', 'bubble': '버블', 'bloop': '뽀글뽀글', 'taptap': '톡톡', 'boing': '스프링', 'swoosh': '보냄', 'popchime': '팝 차임', 'rhodes': '로즈', 'lofi': '로파이', 'jazz': '재즈', 'fmbell': '디지털 벨', 'celesta': '첼레스타', 'spark': '불꽃', 'neon': '네온', 'pulse': '펄스', 'future': '퓨처', 'glide': '글라이드', 'laser': '레이저', 'wave': '파도', 'dawn': '새벽', 'aurora': '오로라', 'deep': '깊은 바다', 'space': '우주', 'coin': '동전', 'levelup': '레벨 업', 'powerup': '파워업', 'pixel': '픽셀', 'chipmsg': '픽셀 메시지', 'chest': '보물상자', 'tick': '틱', 'knock': '똑똑', 'softtap': '부드러운 탭', 'ping': '핑', 'switch': '스위치', 'ding': '딩', 'waterdrop': '물방울', 'bird': '작은 새', 'windchime': '풍경', 'string': '현', 'cricket': '귀뚜라미', 'harp': '하프'}
+
+JA_NAMES = {'crystal': 'クリスタル', 'stardust': '星くず', 'moon': '月', 'prism': 'プリズム', 'droplet': '光のしずく', 'comet': '彗星', 'nebula': '星雲', 'orbit': '軌道', 'marimba': 'マリンバ', 'marimba3': 'マリンバ：3音', 'kalimba': 'カリンバ', 'vibes': 'ビブラフォン', 'bamboo': '竹', 'handpan': 'ハンドパン', 'xylophone': '木琴', 'musicbox': 'オルゴール', 'pop': 'ポップ', 'bubble': 'バブル', 'bloop': 'ぷくぷく', 'taptap': 'トントン', 'boing': 'ばね', 'swoosh': '送信済み', 'popchime': 'ポップチャイム', 'rhodes': 'ローズ', 'lofi': 'ローファイ', 'jazz': 'ジャズ', 'fmbell': 'デジタルベル', 'celesta': 'チェレスタ', 'spark': '火花', 'neon': 'ネオン', 'pulse': 'パルス', 'future': 'フューチャー', 'glide': 'グライド', 'laser': 'レーザー', 'wave': '波', 'dawn': '夜明け', 'aurora': 'オーロラ', 'deep': '深海', 'space': '宇宙', 'coin': 'コイン', 'levelup': 'レベルアップ', 'powerup': 'パワーアップ', 'pixel': 'ピクセル', 'chipmsg': 'ピクセルメッセージ', 'chest': '宝箱', 'tick': 'チック', 'knock': 'コンコン', 'softtap': 'ソフトタップ', 'ping': 'ピン', 'switch': 'スイッチ', 'ding': 'ディン', 'waterdrop': '水滴', 'bird': '小鳥', 'windchime': 'ウィンドチャイム', 'string': '弦', 'cricket': 'コオロギ', 'harp': 'ハープ'}
+
+FAMILIES_KO = {'glass': '유리', 'wood': '마림바와 칼림바', 'pop': '팝과 버블', 'keys': '키보드와 로파이', 'synth': '신스', 'ambient': '앰비언트', '8bit': '8비트', 'minimal': '미니멀', 'nature': '자연'}
+
+FAMILIES_JA = {'glass': 'ガラス', 'wood': 'マリンバとカリンバ', 'pop': 'ポップとバブル', 'keys': 'キーボードとローファイ', 'synth': 'シンセ', 'ambient': 'アンビエント', '8bit': '8ビット', 'minimal': 'ミニマル', 'nature': '自然'}

@@ -131,10 +131,10 @@ enum MediaFiles {
 /// «2,4 МБ» — размер документа.
 func sizeTitle(_ bytes: Int64) -> String {
     let locale = L10n.shared.locale
-    // Единицы: GB/MB/KB по-английски, ԳԲ/ՄԲ/ԿԲ по-армянски, ГБ/МБ/КБ по-русски
+    // Единицы: GB/MB/KB по-английски, корейски и японски, ԳԲ/ՄԲ/ԿԲ по-армянски, ГБ/МБ/КБ по-русски
     let units: (gb: String, mb: String, kb: String, b: String)
     switch L10n.shared.lang {
-    case .en: units = ("GB", "MB", "KB", "B")
+    case .en, .ko, .ja: units = ("GB", "MB", "KB", "B")
     case .hy: units = ("ԳԲ", "ՄԲ", "ԿԲ", "Բ")
     default: units = ("ГБ", "МБ", "КБ", "Б")
     }

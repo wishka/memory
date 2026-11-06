@@ -290,6 +290,9 @@ struct UiState: Equatable {
     var repostingPostId: Int64? = nil
     /// «Отправить в чат»: какую запись отправляют (открыт выбор переписки).
     var sharingPostId: Int64? = nil
+    /// «Отправить» у истории или PRISM: что отправляют (открыт выбор переписки).
+    var sharingStoryId: Int64? = nil
+    var sharingPrismId: Int64? = nil
     /// Связь: есть, нет сети, сервер не отвечает.
     var netStatus: NetStatus = .online
     /// Старые записи ленты — подгружены с сервера (или из кэша) страницами.
@@ -985,6 +988,7 @@ final class AppModel {
         if state.storyViewer != nil { closeStories(); return true }
         if state.storyComposer { closeStoryComposer(); return true }
         if state.repostingPostId != nil || state.sharingPostId != nil { closeRepost(); return true }
+        if state.sharingStoryId != nil || state.sharingPrismId != nil { closeRepost(); return true }
         // «Назад» у ведущего эфира — вопрос «Закончить эфир?», а не выход
         if let watching = state.watchingLiveId, state.myLive?.id == watching { state.confirmEndLive = true; return true }
         if state.watchingLiveId != nil { leaveLive(); return true }
@@ -1799,6 +1803,28 @@ final class AppModel {
         var s = state
         s.sharingPostId = postId
         s.repostingPostId = nil
+        s.sharingStoryId = nil
+        s.sharingPrismId = nil
+        state = s
+    }
+
+    /// «Отправить» у истории: в «Личное» или (свою) — в переписку.
+    func openShareStory(_ storyId: Int64) {
+        var s = state
+        s.sharingStoryId = storyId
+        s.sharingPostId = nil
+        s.repostingPostId = nil
+        s.sharingPrismId = nil
+        state = s
+    }
+
+    /// «Отправить» у PRISM.
+    func openSharePrism(_ prismId: Int64) {
+        var s = state
+        s.sharingPrismId = prismId
+        s.sharingPostId = nil
+        s.repostingPostId = nil
+        s.sharingStoryId = nil
         state = s
     }
 
@@ -1806,7 +1832,194 @@ final class AppModel {
         var s = state
         s.repostingPostId = nil
         s.sharingPostId = nil
+        s.sharingStoryId = nil
+        s.sharingPrismId = nil
         state = s
+    }
+
+    // MARK: Целиком: запись, история, PRISM — в переписку или «Личное»
+
+    /// Запись целиком: текст, все фото и видео, чек-ин, опрос, место; репост без своих слов — карточкой оригинала.
+    private func postMessage(_ post: Post) -> Message {
+        let blank = post.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let bare = blank && post.media.isEmpty && post.checkIn == nil && post.poll == nil
+        if bare, let ref = post.repostOf {
+            return Message(id: newId(), fromMe: true, text: "", time: Self.now(), post: ref)
+        }
+        var sh = SharedFrom(kind: SharedFrom.post, sourceId: post.id, authorId: post.author.id, authorName: post.author.name)
+        sh.authorHandle = post.author.handle
+        sh.createdAt = Json.ms(post.createdAt)
+        sh.checkIn = post.checkIn
+        sh.seed = post.artSeed ?? 0
+        var m = Message(id: newId(), fromMe: true, text: post.text, time: Self.now(), attachments: post.media,
+                        poll: post.poll, place: post.place)
+        m.post = post.repostOf
+        m.shared = sh
+        return m
+    }
+
+    private func storyMessage(_ story: Story) -> Message {
+        let me = state.me
+        let author: User? = story.authorId == me.id ? me : Demo.person(story.authorId)
+        var sh = SharedFrom(kind: SharedFrom.story, sourceId: story.id, authorId: story.authorId, authorName: author?.name ?? "")
+        sh.authorHandle = author?.handle ?? ""
+        sh.createdAt = Json.ms(story.createdAt)
+        sh.bg = story.media == nil ? story.bg : -1
+        sh.seed = story.seed
+        let files: [Attachment] = story.media.map { [$0] } ?? []
+        var m = Message(id: newId(), fromMe: true, text: story.text, time: Self.now(), attachments: files)
+        m.shared = sh
+        return m
+    }
+
+    private func prismMessage(_ p: Prism) -> Message {
+        var sh = SharedFrom(kind: SharedFrom.prism, sourceId: p.id, authorId: p.author.id, authorName: p.author.name)
+        sh.authorHandle = p.author.handle
+        sh.createdAt = Json.ms(p.createdAt)
+        sh.music = p.music
+        sh.seed = p.seed
+        let files: [Attachment] = p.video.map { [$0] } ?? []
+        var m = Message(id: newId(), fromMe: true, text: p.caption, time: Self.now(), attachments: files)
+        m.shared = sh
+        return m
+    }
+
+    /// Можно ли отправить другим (не только себе в «Личное»): закрытый профиль и
+    /// чужие истории — только себе (их видят лишь те, кого выбрал автор).
+    func canShareToOthers(_ kind: String, _ authorId: Int, closed: Bool) -> Bool {
+        if authorId == state.me.id { return true }
+        return kind != SharedFrom.story && !closed
+    }
+
+    /// Отправить целиком: файлы с сервера сначала скачиваются — уходит копия от
+    /// вашего имени (останется, даже если автор удалит оригинал). text — свои
+    /// слова, отдельным сообщением перед ним.
+    private func deliverShared(_ chatId: Int, _ m: Message, _ text: String) {
+        // Секретная переписка: на сервер уходят только конверт и зашифрованные файлы —
+        // чьё это, опрос и место переезжают в текст (он шифруется), открытых полей нет
+        let secret = state.chats.first { $0.id == chatId }?.secret == true
+        let body: Message = secret ? Self.sealedShape(m) : m
+        if body.attachments.isEmpty {
+            sendShared(chatId, body, [], text)
+            return
+        }
+        // Копия — своими файлами: удалят оригинал или очистят кэш — в сообщении всё останется
+        let n = net
+        Task { @MainActor [weak self] in
+            var copies: [Attachment] = []
+            for a in body.attachments {
+                let src: URL?
+                if n.isRemote(a.fileName) {
+                    src = try? await n.fetchMedia(a.fileName, ext: AppModel.mediaExt(a))
+                } else {
+                    src = MediaFiles.url(a)
+                }
+                var copy: Attachment? = nil
+                if let src {
+                    copy = await Task.detached(priority: .userInitiated) { AppModel.copyForShare(a, src) }.value
+                }
+                guard let copy else {
+                    self?.state.notice = t("Не удалось скачать фото или видео — проверьте сеть")
+                    return
+                }
+                copies.append(copy)
+            }
+            self?.sendShared(chatId, body, copies, text)
+        }
+    }
+
+    /// Для секретной переписки: всё открытое — в текст (чьё, чек-ин, опрос, место, репост).
+    private static func sealedShape(_ m: Message) -> Message {
+        var lines: [String] = []
+        if let sh = m.shared {
+            let name = sh.authorName.trimmingCharacters(in: .whitespaces)
+            let who: String = name.isEmpty ? "@" + sh.authorHandle : name
+            lines.append(who + " · " + sharedKind(sh.kind))
+            if let c = sh.checkIn {
+                let parts: [String] = [c.emoji, c.title, c.subject].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                lines.append(parts.joined(separator: " "))
+            }
+        }
+        if !m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lines.append(m.text) }
+        if let p = m.poll {
+            let options: [String] = p.options.map { "• " + $0.text }
+            lines.append(([p.question] + options).joined(separator: "\n"))
+        }
+        if let place = m.place { lines.append("📍 " + place.title) }
+        if let r = m.post { lines.append(r.authorName + ": " + r.text) }
+        var x = m
+        x.text = lines.joined(separator: "\n\n")
+        x.shared = nil
+        x.poll = nil
+        x.place = nil
+        x.post = nil
+        return x
+    }
+
+    private static func sharedKind(_ kind: String) -> String {
+        if kind == SharedFrom.story { return t("История§story") }
+        if kind == SharedFrom.prism { return "PRISM" }
+        return t("Запись")
+    }
+
+    /// Своя копия файла — с новым номером в папке вложений; nil — файла нет или не скопировался.
+    private static func copyForShare(_ a: Attachment, _ src: URL) -> Attachment? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: src.path) else { return nil }
+        let id = UUID().uuidString
+        var ext = src.pathExtension
+        if ext.isEmpty { ext = String(mediaExt(a).drop(while: { $0 == "." })) }
+        if ext.isEmpty { ext = "bin" }
+        let name = id + "." + ext
+        let target = MediaFiles.directory.appendingPathComponent(name)
+        do {
+            try fm.copyItem(at: src, to: target)
+        } catch {
+            return nil
+        }
+        let attrs = try? fm.attributesOfItem(atPath: target.path)
+        var x = Attachment(id: id, kind: a.kind, fileName: name, name: a.name)
+        x.size = (attrs?[.size] as? NSNumber)?.int64Value ?? a.size
+        x.voiceFlag = a.voiceFlag
+        x.durationMs = a.durationMs
+        x.waveform = a.waveform
+        x.stickerFlag = a.stickerFlag
+        x.animationId = a.animationId
+        x.frameFiles = a.frameFiles
+        x.frameRate = a.frameRate
+        x.tags = a.tags
+        return x
+    }
+
+    private func sendShared(_ chatId: Int, _ m: Message, _ attachments: [Attachment], _ text: String) {
+        let words = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
+        if !words.isEmpty { send(chatId, words) }
+        send(chatId, m.text, attachments: attachments, place: m.place, shared: m.shared, pollCopy: m.poll, postRef: m.post)
+        state.notice = chatId == personalChatId ? t("Сохранено в «Личное»") : t("Отправлено")
+    }
+
+    func sendStoryToChat(_ storyId: Int64, _ chatId: Int, _ text: String = "") {
+        guard let story = state.story(storyId) else { return }
+        if chatId != personalChatId && !canShareToOthers(SharedFrom.story, story.authorId, closed: false) { return }
+        if chatId == personalChatId { ensurePersonal() }
+        deliverShared(chatId, storyMessage(story), text)
+        state.sharingStoryId = nil
+    }
+
+    func sendPrismToChat(_ prismId: Int64, _ chatId: Int, _ text: String = "") {
+        guard let p = state.prisms.first(where: { $0.id == prismId }) else { return }
+        if chatId != personalChatId && !canShareToOthers(SharedFrom.prism, p.author.id, closed: p.author.closed) { return }
+        if chatId == personalChatId { ensurePersonal() }
+        deliverShared(chatId, prismMessage(p), text)
+        state.sharingPrismId = nil
+    }
+
+    /// Нажали на шапку целиком отправленного: открыть оригинал, если он есть на телефоне.
+    func openShared(_ sh: SharedFrom) {
+        var opened = false
+        if sh.kind == SharedFrom.post { opened = openLink(.postLink(sh.sourceId)) }
+        if sh.kind == SharedFrom.prism { opened = openLink(.prismLink(sh.sourceId)) }
+        if !opened { state.notice = t("Оригинала уже нет — копия осталась здесь") }
     }
 
     /// Репост в свою ленту: оригинал карточкой, comment — свои слова (может
@@ -1843,14 +2056,10 @@ final class AppModel {
     /// Отправить запись в переписку — карточкой, со своими словами.
     func sendPostToChat(_ postId: Int64, _ chatId: Int, _ text: String = "") {
         guard let post = state.findPost(postId) else { return }
+        if chatId != personalChatId && !canShareToOthers(SharedFrom.post, post.author.id, closed: post.author.closed) { return }
         Telemetry.track(.linkShared)
-        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
-        let m = Message(id: newId(), fromMe: true, text: clean, time: Self.now(), post: postRef(post))
-        if chatId == personalChatId {
-            keepPersonal(m)
-        } else {
-            append(chatId, m)
-        }
+        if chatId == personalChatId { ensurePersonal() }
+        deliverShared(chatId, postMessage(post), text)
         state.sharingPostId = nil
     }
 
@@ -3059,12 +3268,17 @@ final class AppModel {
 
     /// Отправка. В демо собеседник «печатает» и через пару секунд отвечает —
     /// чтобы переписку можно было почувствовать без сервера.
+    /// shared — целиком отправленная запись, история или PRISM: чьё и что ещё;
+    /// pollCopy — опрос из записи (новый, с чистыми голосами); postRef — репост внутри записи — карточкой.
     func send(_ chatId: Int, _ text: String, attachments: [Attachment] = [], replyTo: ReplyRef? = nil,
-              poll: PollDraft? = nil, place: SharedPlace? = nil) {
+              poll: PollDraft? = nil, place: SharedPlace? = nil,
+              shared: SharedFrom? = nil, pollCopy: Poll? = nil, postRef: PostRef? = nil) {
         Telemetry.track(.messageSent)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let built = poll.flatMap { $0.build(newId()) }
-        if trimmed.isEmpty && attachments.isEmpty && built == nil && place == nil { return }
+        let drafted: Poll? = poll.flatMap { $0.build(newId()) }
+        let built: Poll? = drafted ?? pollCopy.map { $0.fresh(id: newId()) }
+        let extra: Bool = shared != nil || postRef != nil
+        if trimmed.isEmpty && attachments.isEmpty && built == nil && place == nil && !extra { return }
         if !messageLimiter.allow(nowMs()) {
             tooOften()
             return
@@ -3081,6 +3295,8 @@ final class AppModel {
             attachments: Array(attachments.prefix(Self.maxMedia)),
             replyTo: replyTo, poll: built, place: place
         )
+        outgoing.shared = shared
+        outgoing.post = postRef
         outgoing.pending = true
         append(chatId, outgoing)
         // На сервер — через очередь. Секретная переписка: текст — конвертом, файлы
@@ -3104,9 +3320,11 @@ final class AppModel {
         }
         lastFileKeys = fileKeys
         let hasText: Bool = !wire.text.isEmpty || !wire.attachments.isEmpty
-        let hasExtra: Bool = wire.poll != nil || wire.place != nil
+        let hasExtra: Bool = wire.poll != nil || wire.place != nil || wire.shared != nil || wire.post != nil
         let hasContent: Bool = hasText || hasExtra
-        if hasContent {
+        // «Личное» без настоящего сервера — только на этом телефоне (демо-серверу его не знать)
+        let localOnly = chatId == personalChatId && !serverMode
+        if hasContent && !localOnly {
             net.queueMessage(chatId, wire, secretKeys: fileKeys)
         } else {
             updateMessage(chatId, outgoing.id) { $0.pending = false }
@@ -3308,6 +3526,7 @@ final class AppModel {
         x.story = m.story
         x.post = m.post
         x.call = m.call
+        x.shared = m.shared
         x.sentAt = m.sentAt
         x.delivered = m.delivered
         return x
@@ -3324,9 +3543,9 @@ final class AppModel {
     /// «В Личное» из меню записи — карточкой.
     func savePostToPersonal(_ postId: Int64) {
         guard let post = state.findPost(postId) else { return }
-        keepPersonal(Message(id: newId(), fromMe: true, text: "", time: Self.now(), post: postRef(post)))
+        ensurePersonal()
+        deliverShared(personalChatId, postMessage(post), "")
         var s = state
-        s.notice = t("Сохранено в «Личное»")
         s.sharingPostId = nil
         s.repostingPostId = nil
         state = s
@@ -3711,6 +3930,7 @@ final class AppModel {
         incoming.story = m.story
         incoming.post = m.post
         incoming.call = m.call
+        incoming.shared = m.shared
         incoming.authorId = m.authorId
         incoming.delivered = true
         incoming.sentAt = m.sentAt

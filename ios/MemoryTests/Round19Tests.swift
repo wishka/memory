@@ -119,7 +119,9 @@ final class Round19Tests: XCTestCase {
             XCTAssertEqual("\(doc.id).hy.md", doc.fileFor(.hy))
             XCTAssertEqual("\(doc.id).en.md", doc.fileFor(.en))
             XCTAssertEqual("\(doc.id).md", doc.fileFor(.ru))
-            for suffix in ["", ".hy", ".en"] {
+            XCTAssertEqual("\(doc.id).ko.md", doc.fileFor(.ko))
+            XCTAssertEqual("\(doc.id).ja.md", doc.fileFor(.ja))
+            for suffix in ["", ".hy", ".en", ".ko", ".ja"] {
                 let name = doc.id + suffix
                 let url = Bundle.main.url(forResource: name, withExtension: "md")
                     ?? Bundle.main.url(forResource: name, withExtension: "md", subdirectory: "Legal")
