@@ -144,7 +144,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     // Звонки и эфиры: LiveKit (WebRTC); комнату и токен выдаёт сервер Memory — docs/LIVE.md
-    implementation("io.livekit:livekit-android:2.29.1")
+    implementation("io.livekit:livekit-android:2.30.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // PRISM: монтаж и сборка ролика в mp4, предпросмотр
