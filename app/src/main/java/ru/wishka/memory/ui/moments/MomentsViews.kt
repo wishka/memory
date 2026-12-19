@@ -65,6 +65,7 @@ import ru.wishka.memory.ui.components.GlowButton
 import ru.wishka.memory.ui.components.Glyph
 import ru.wishka.memory.ui.components.LineIcon
 import ru.wishka.memory.ui.components.ScreenTitle
+import ru.wishka.memory.ui.components.label
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.theme.Palette
 import kotlin.math.hypot
