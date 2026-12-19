@@ -263,6 +263,19 @@ fun ProfileScreen(
                             }
                         }
                         FadeLine(Modifier.padding(horizontal = 16.dp))
+                        // «Капсулы встречи» и «Созвездие» — свои моменты с людьми
+                        Box(Modifier.clickable { vm.openProfileSection(ProfileSection.Capsules) }) {
+                            SettingRow(LineIcon.Gift, t("Капсулы встречи")) {
+                                Text("${state.capsules.size}", style = MaterialTheme.typography.bodyMedium, color = if (state.sealedForMe > 0) Palette.Lilac else Palette.Mist)
+                            }
+                        }
+                        FadeLine(Modifier.padding(horizontal = 16.dp))
+                        Box(Modifier.clickable { vm.openProfileSection(ProfileSection.Constellation) }) {
+                            SettingRow(LineIcon.Award, t("Созвездие")) {
+                                Text("${state.friends.size}", style = MaterialTheme.typography.bodyMedium, color = Palette.Mist)
+                            }
+                        }
+                        FadeLine(Modifier.padding(horizontal = 16.dp))
                         Box(Modifier.clickable { vm.openProfileSection(ProfileSection.Music) }) {
                             SettingRow(LineIcon.Music, t("Моя музыка")) {
                                 Text("${state.tracks.size}", style = MaterialTheme.typography.bodyMedium, color = Palette.Mist)

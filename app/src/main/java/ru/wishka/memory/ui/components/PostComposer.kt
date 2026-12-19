@@ -5,6 +5,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import ru.wishka.memory.i18n.tf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.sp
 import ru.wishka.memory.data.QUICK_SCENARIOS
@@ -66,6 +69,15 @@ fun PostComposer(
     recentGifs: List<Attachment> = emptyList(),
     /** Кого можно отметить на фото — друзья. */
     friends: List<User> = emptyList(),
+    /** Черновики на телефоне — меню «⋯» → «Черновики». */
+    drafts: List<ru.wishka.memory.data.PostDraft> = emptyList(),
+    onSaveDraft: (ru.wishka.memory.data.PostDraft) -> Unit = {},
+    onDeleteDraft: (Long) -> Unit = {},
+    /** «Опубликовать позже»: текст, вложения, опрос, место и когда (мс); null — пункта нет. */
+    onSchedule: ((String, List<Attachment>, PollDraft?, SharedPlace?, Long) -> Unit)? = null,
+    /** «Продолжение следует»: мои серии и публикация частью серии; null — пункта нет. */
+    mySeries: List<ru.wishka.memory.data.SeriesRef> = emptyList(),
+    onPublishSeries: ((String, List<Attachment>, CheckIn?, PollDraft?, SharedPlace?, ru.wishka.memory.data.SeriesRef) -> Unit)? = null,
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     var media by remember { mutableStateOf<List<Attachment>>(emptyList()) }
@@ -80,6 +92,18 @@ fun PostComposer(
     var place by remember { mutableStateOf<SharedPlace?>(null) }
     var choosingPlace by remember { mutableStateOf(false) }
     var tagging by remember { mutableStateOf<Attachment?>(null) }
+    /** Открытый черновик: опубликовали или сохранили снова — он заменяется, а не копится. */
+    var draftId by remember { mutableStateOf<Long?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var draftsOpen by remember { mutableStateOf(false) }
+    /** Запись станет частью этой серии (id = 0 — новой). */
+    var seriesPick by remember { mutableStateOf<ru.wishka.memory.data.SeriesRef?>(null) }
+    var seriesOpen by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val hasContent = text.isNotBlank() || media.isNotEmpty() || checkIn != null || poll != null
+    fun clear() {
+        text = ""; media = emptyList(); checkIn = null; poll = null; place = null; draftId = null; seriesPick = null
+    }
     val picker = rememberMediaPicker { picked ->
         media = (media + picked).take(AppViewModel.MAX_MEDIA)
     }
@@ -98,6 +122,11 @@ fun PostComposer(
                         contentAlignment = Alignment.Center,
                     ) { Glyph(LineIcon.Close, Palette.Ink, size = 14.dp, description = LineIcon.Close.label) }
                 }
+                // «Вместе с»: друзья подтвердят — и чек-ин засчитается им тоже
+                CompanionsPicker(
+                    friends, c.with, onChange = { ids -> checkIn = c.copy(with = ids) },
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp).fillMaxWidth(),
+                )
             }
             // Не «чистый лист»: сначала готовые сценарии — одно нажатие, и запись наполовину готова
             if (checkIn == null && text.isEmpty() && media.isEmpty() && poll == null) {
@@ -179,27 +208,70 @@ fun PostComposer(
                         .clickable(onClickLabel = t("Добавить место")) { choosingPlace = true },
                     contentAlignment = Alignment.Center,
                 ) { Glyph(LineIcon.Globe, Palette.Lilac, size = 20.dp, description = t("Добавить место")) }
+                Spacer(Modifier.width(8.dp))
+                // «⋯»: в черновики, опубликовать позже, открыть черновик
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .glass(CircleShape, strong = drafts.isNotEmpty())
+                            .clickable(onClickLabel = t("Черновик или позже")) { menuOpen = true },
+                        contentAlignment = Alignment.Center,
+                    ) { Glyph(LineIcon.More, Palette.Lilac, size = 20.dp, description = t("Черновик или позже")) }
+                    MemoryMenu(menuOpen, onDismiss = { menuOpen = false }) {
+                        if (hasContent) MenuRow(LineIcon.Edit, t("В черновики")) {
+                            menuOpen = false
+                            onSaveDraft(ru.wishka.memory.data.PostDraft(draftId ?: System.currentTimeMillis(), text, media, checkIn, poll, place, System.currentTimeMillis()))
+                            clear()
+                        }
+                        // «Продолжение следует»: часть своей серии или новая серия
+                        if (onPublishSeries != null) MenuRow(LineIcon.Repost, if (seriesPick == null) t("Продолжение следует…") else t("Без серии")) {
+                            menuOpen = false
+                            if (seriesPick == null) seriesOpen = true else seriesPick = null
+                        }
+                        // Чек-ин — про «сейчас»: его не откладывают; часть серии — тоже сразу
+                        if (onSchedule != null && hasContent && checkIn == null && seriesPick == null) MenuRow(LineIcon.Calendar, t("Опубликовать позже…")) {
+                            menuOpen = false
+                            pickDateTime(context) { at ->
+                                onSchedule(text, media, poll, place, at)
+                                draftId?.let(onDeleteDraft)
+                                clear()
+                            }
+                        }
+                        MenuRow(LineIcon.Document, if (drafts.isEmpty()) t("Черновиков нет") else tf("Черновики · %s", drafts.size)) {
+                            menuOpen = false
+                            if (drafts.isNotEmpty()) draftsOpen = true
+                        }
+                    }
+                }
                 Spacer(Modifier.width(10.dp))
+                val series = seriesPick
                 Text(
                     when {
+                        // Часть серии — видно сразу; нажатие — без серии
+                        series != null -> "✦ «${series.title}» · " + tf("часть %s", series.part)
                         media.isNotEmpty() -> plural(media.size, "вложение", "вложения", "вложений")
                         text.isEmpty() -> hint
                         else -> "${text.length} / 2000"
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Palette.Mist,
-                    modifier = Modifier.weight(1f),
+                    color = if (series != null) Palette.Lilac else Palette.Mist,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f).then(if (series != null) Modifier.clickable(onClickLabel = t("Без серии")) { seriesPick = null } else Modifier),
                 )
                 GlowButton(t("Поделиться"), enabled = text.isNotBlank() || media.isNotEmpty() || checkIn != null || poll != null, onClick = {
-                    onPublish(text, media, checkIn, poll, place)
-                    text = ""
-                    media = emptyList()
-                    checkIn = null
-                    poll = null
-                    place = null
+                    if (series != null && onPublishSeries != null) onPublishSeries(text, media, checkIn, poll, place, series)
+                    else onPublish(text, media, checkIn, poll, place)
+                    // Опубликовали черновик — из черновиков он уходит
+                    draftId?.let(onDeleteDraft)
+                    clear()
                 })
             }
         }
+    }
+    if (seriesOpen) {
+        ru.wishka.memory.ui.moments.SeriesPickerDialog(mySeries, onPick = { seriesPick = it; seriesOpen = false }, onDismiss = { seriesOpen = false })
     }
     if (choosingSticker || choosingGif) {
         StickerPicker(
@@ -220,6 +292,21 @@ fun PostComposer(
             onDismiss = { choosingMusic = false },
         )
     }
+    if (draftsOpen) {
+        DraftsDialog(
+            drafts,
+            onOpen = { d ->
+                text = d.text; media = d.media; checkIn = d.checkIn; poll = d.poll; place = d.place; draftId = d.id
+                draftsOpen = false
+            },
+            onDelete = { d ->
+                // Файлы черновика больше не нужны (если он не открыт сейчас в поле)
+                if (d.id != draftId) d.media.forEach { MediaFiles.delete(it) }
+                onDeleteDraft(d.id)
+            },
+            onDismiss = { draftsOpen = false },
+        )
+    }
     if (choosingPlace) PlacePickerDialog(place, onDone = { place = it; choosingPlace = false }, onDismiss = { choosingPlace = false })
     tagging?.let { item ->
         PhotoTagEditor(item, friends, onDone = { tags ->
@@ -238,6 +325,65 @@ fun PostComposer(
             start = scenario,
         )
     }
+}
+
+/**
+ * «Опубликовать позже»: дата, потом время — системные окна выбора. Время в
+ * прошлом или дальше 60 дней не принимается.
+ */
+private fun pickDateTime(context: android.content.Context, onPicked: (Long) -> Unit) {
+    val now = java.util.Calendar.getInstance()
+    android.app.DatePickerDialog(context, { _, y, m, d ->
+        val soon = java.util.Calendar.getInstance().apply { add(java.util.Calendar.HOUR_OF_DAY, 1) }
+        android.app.TimePickerDialog(context, { _, h, min ->
+            val at = java.util.Calendar.getInstance().apply { set(y, m, d, h, min, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+            val t0 = System.currentTimeMillis()
+            when {
+                at <= t0 + 60_000 -> android.widget.Toast.makeText(context, t("Выберите время позже, чем сейчас"), android.widget.Toast.LENGTH_SHORT).show()
+                at > t0 + ru.wishka.memory.data.MAX_SCHEDULE_MS -> android.widget.Toast.makeText(context, t("Отложить можно не больше чем на 60 дней"), android.widget.Toast.LENGTH_SHORT).show()
+                else -> onPicked(at)
+            }
+        }, soon.get(java.util.Calendar.HOUR_OF_DAY), soon.get(java.util.Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(context)).show()
+    }, now.get(java.util.Calendar.YEAR), now.get(java.util.Calendar.MONTH), now.get(java.util.Calendar.DAY_OF_MONTH)).apply {
+        datePicker.minDate = now.timeInMillis - 1000
+        datePicker.maxDate = now.timeInMillis + ru.wishka.memory.data.MAX_SCHEDULE_MS
+    }.show()
+}
+
+/** Черновики: нажатие — открыть в поле записи, корзина — удалить. */
+@Composable
+private fun DraftsDialog(
+    drafts: List<ru.wishka.memory.data.PostDraft>,
+    onOpen: (ru.wishka.memory.data.PostDraft) -> Unit,
+    onDelete: (ru.wishka.memory.data.PostDraft) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.Night,
+        title = { Text(t("Черновики"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val now = System.currentTimeMillis()
+                drafts.forEach { d ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onOpen(d) }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(d.preview.ifEmpty { t("Пустой черновик") }, style = MaterialTheme.typography.bodyLarge, color = Palette.Ink, maxLines = 2)
+                            Text(ru.wishka.memory.data.agoTitle(((now - d.savedAt) / 60_000).toInt().coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Palette.Mist)
+                        }
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = t("Удалить черновик")) { onDelete(d) },
+                            contentAlignment = Alignment.Center,
+                        ) { Glyph(LineIcon.Trash, Palette.Mist, size = 18.dp, description = t("Удалить черновик")) }
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(t("Закрыть"), color = Palette.Lilac) } },
+    )
 }
 
 /** Как сценарии звучат на кнопках: действие, а не занятие. */

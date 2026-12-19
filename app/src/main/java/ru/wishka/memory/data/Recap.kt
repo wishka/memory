@@ -57,6 +57,8 @@ data class Recap(
             year: Int,
             month: Int,
             zone: ZoneId = ZoneId.systemDefault(),
+            /** Чужие чек-ины, где вы подтвердили «были вместе», — тоже ваши. */
+            witnessed: List<WitnessedCheckIn> = emptyList(),
         ): Recap {
             fun inPeriod(ms: Long): Boolean {
                 if (ms <= 0) return false
@@ -64,7 +66,7 @@ data class Recap(
                 return d.year == year && (period == RecapPeriod.Year || d.monthValue == month)
             }
             val mine = posts.filter { it.author.id == me.id && inPeriod(it.createdAt) }
-            val checks = mine.mapNotNull { it.checkIn }
+            val checks = mine.mapNotNull { it.checkIn } + witnessed.filter { inPeriod(it.at) }.map { it.checkIn }
             fun of(vararg ids: String) = checks.filter { it.activity in ids }
             fun distinctCount(list: List<CheckIn>) =
                 list.map { it.subject.trim().lowercase() }.let { s -> s.filter { it.isNotEmpty() }.toSet().size + s.count { it.isEmpty() } }

@@ -4,6 +4,7 @@ import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.components.label
 import ru.wishka.memory.i18n.t
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -159,11 +160,33 @@ fun FeedScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues) 
                 packs = state.stickerPacks,
                 recentGifs = state.recentGifs,
                 friends = state.friends,
+                drafts = state.drafts,
+                onSaveDraft = vm::saveDraft,
+                onDeleteDraft = vm::deleteDraft,
+                onSchedule = { text, media, poll, place, at -> vm.publish(text, media, null, poll, place, at) },
+                mySeries = state.mySeries,
+                onPublishSeries = { text, media, checkIn, poll, place, series -> vm.publish(text, media, checkIn, poll, place, series = series) },
             )
+        }
+        // Отложенные записи: когда выйдут; «Опубликовать сейчас» или удалить
+        val scheduled = state.scheduledPosts
+        if (scheduled.isNotEmpty()) {
+            item(key = "scheduled-${state.scheduleTick}") { ScheduledCard(vm, scheduled) }
         }
         // С сервером, но вход на него не удался (пароль телефон не хранит) — спросить один раз
         if (state.serverMode && state.signedOut) {
-            item(key = "server-sign-in") { ServerSignInCard(vm) }
+            item(key = "server-sign-in") { ServerSignInCard(vm, state.twoFactorNeeded) }
+        }
+        // «Были вместе?» — друзья отметили вас в своих чек-инах
+        if (state.witnessRequests.isNotEmpty()) {
+            item(key = "witness") {
+                ru.wishka.memory.ui.components.WitnessRequestsCard(
+                    state.witnessRequests, state.me.id,
+                    onAnswer = vm::witness,
+                    onOpen = { p -> vm.openPerson(p.author.id) },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
         }
                 // Новичку — гид по приложению, пока карточку не скрыли
         if (!state.guideHidden) {
@@ -187,15 +210,31 @@ fun FeedScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues) 
                 }
             }
         }
-        items(state.feedWithOlder, key = { it.id }) { post -> feedCard(post) }
-        // Низ ленты: дошли — подгрузить старое с сервера
-        item(key = "feed-footer") {
-            androidx.compose.runtime.LaunchedEffect(state.olderFeed.size, state.netStatus) { vm.loadMoreFeed() }
-            ru.wishka.memory.ui.components.FeedFooter(state.feedPaging, onRetry = vm::loadMoreFeed)
+        // «Лента с концом»: сверху новое с прошлого раза, потом отметка; виденное — свёрнуто
+        val (fresh, seen) = ru.wishka.memory.data.FeedEnd.split(state.feedWithOlder, state.feedMark, state.me.id)
+        items(fresh, key = { it.id }) { post -> feedCard(post) }
+        val ended = state.feedMark > 0
+        if (ended) {
+            item(key = "feed-end") {
+                // Дошли до отметки — дочитали: запомнить
+                androidx.compose.runtime.LaunchedEffect(fresh.size) { vm.markFeedSeen() }
+                FeedEndCard(fresh.size, showSeen = state.feedShowSeen, hasSeen = seen.isNotEmpty() || !state.feedPaging.end, onShow = vm::showSeenFeed)
+            }
+        }
+        if (!ended || state.feedShowSeen) {
+            items(seen, key = { it.id }) { post -> feedCard(post) }
+            // Низ ленты: дошли — подгрузить старое с сервера
+            item(key = "feed-footer") {
+                androidx.compose.runtime.LaunchedEffect(state.olderFeed.size, state.netStatus) {
+                    vm.markFeedSeen()
+                    vm.loadMoreFeed()
+                }
+                ru.wishka.memory.ui.components.FeedFooter(state.feedPaging, onRetry = vm::loadMoreFeed)
+            }
         }
         // «Интересное»: лента друзей кончилась — записи остальных людей сервера
         val explore = state.exploreVisible
-        if (state.feedPaging.end && explore.isNotEmpty()) {
+        if (state.feedPaging.end && explore.isNotEmpty() && (!ended || state.feedShowSeen)) {
             item(key = "explore-title") {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(t("Интересное"), style = MaterialTheme.typography.titleLarge, color = Palette.Ink)
@@ -209,6 +248,34 @@ fun FeedScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues) 
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+/**
+ * «Новое закончилось ✦» — честный конец ленты: сколько нового было с
+ * прошлого раза; уже виденное — под кнопкой, а не бесконечно ниже.
+ */
+@Composable
+private fun FeedEndCard(fresh: Int, showSeen: Boolean, hasSeen: Boolean, onShow: () -> Unit) {
+    Column(
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f).height(1.dp).background(Palette.Mist.copy(alpha = 0.3f)))
+            Text(t("Новое закончилось ✦"), style = MaterialTheme.typography.titleMedium, color = Palette.Lilac)
+            Box(Modifier.weight(1f).height(1.dp).background(Palette.Mist.copy(alpha = 0.3f)))
+        }
+        Text(
+            if (fresh == 0) t("С прошлого раза ничего нового — вы всё видели")
+            else tf("Новых с прошлого раза: %s. Вы всё посмотрели", fresh),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Palette.Mist,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        if (showSeen) Text(t("Дальше — то, что вы уже видели"), style = MaterialTheme.typography.labelLarge, color = Palette.Mist)
+        else if (hasSeen) GhostButton(t("Показать прежние"), onClick = onShow)
     }
 }
 
@@ -330,7 +397,13 @@ fun PostCard(
                     Text(t("ЗАКРЕПЛЕНО"), style = MaterialTheme.typography.labelSmall, color = Palette.Lilac)
                 }
             }
+            // «Продолжение следует»: часть серии — открыть все части
+            post.series?.let { s -> ru.wishka.memory.ui.moments.SeriesLine(s) { links?.onSeries?.invoke(s.id) } }
             post.checkIn?.let { CheckInBadge(it) }
+            // «Вместе с»: кто был рядом; если отметили вас — подтвердить одним нажатием
+            if (post.checkIn?.with?.isNotEmpty() == true) {
+                ru.wishka.memory.ui.components.WithLine(post, links?.meId ?: 0, onAnswer = links?.let { l -> { yes: Boolean -> l.onWitness(post, yes) } })
+            }
             post.place?.let { place -> PlaceLine(place) { placeOpen = true } }
             post.repostOf?.let { ref ->
                 if (post.text.isEmpty()) {
@@ -438,12 +511,67 @@ fun PostCard(
     }
 }
 
-/** «Войдите на сервер»: пароль Memory ещё раз — и друзья видят записи, можно переписываться. */
+/** «Запланировано: 2 · ближайшая завтра в 09:00» — свои отложенные записи, раскрываются по нажатию. */
 @Composable
-private fun ServerSignInCard(vm: AppViewModel) {
-    var password by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+private fun ScheduledCard(vm: AppViewModel, posts: List<Post>) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     GlassCard(modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { open = !open },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Glyph(LineIcon.Calendar, Palette.Lilac, size = 20.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    tf("Запланировано: %s", posts.size) + " · " + tf("ближайшая %s", vm.scheduleTitle(posts.first().publishAt)),
+                    style = MaterialTheme.typography.labelLarge, color = Palette.Ink, modifier = Modifier.weight(1f), maxLines = 2,
+                )
+                Glyph(LineIcon.ChevronDown, Palette.Mist, size = 18.dp)
+            }
+            if (open) posts.forEach { p ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(vm.scheduleTitle(p.publishAt), style = MaterialTheme.typography.labelSmall, color = Palette.Lilac)
+                    Text(
+                        p.text.ifBlank { if (p.media.isNotEmpty()) "📷 ${p.media.size}" else p.poll?.let { "📊 ${it.question}" } ?: "" },
+                        style = MaterialTheme.typography.bodyMedium, color = Palette.Ink, maxLines = 3,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ru.wishka.memory.ui.components.Chip(t("Опубликовать сейчас"), active = false) { vm.publishNow(p.id) }
+                        ru.wishka.memory.ui.components.Chip(t("Удалить"), active = false) { vm.deletePost(p.id) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** «Войдите на сервер»: пароль Memory ещё раз — и друзья видят записи, можно переписываться. */
+@Composable
+private fun ServerSignInCard(vm: AppViewModel, needsCode: Boolean) {
+    var password by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    GlassCard(modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+        // Двухфакторный вход: пароль верный — нужен код из приложения-аутентификатора
+        if (needsCode) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(t("Код для входа"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
+                Text(
+                    t("У вас включён двухфакторный вход. Введите 6 цифр из приложения-аутентификатора или резервный код."),
+                    style = MaterialTheme.typography.bodyMedium, color = Palette.Mist,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ru.wishka.memory.ui.components.GlassField(
+                        code, { code = it.filter { c -> c.isLetterOrDigit() || c == '-' || c == ' ' }.take(12) }, t("Код"),
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).glass(RoundedCornerShape(14.dp)),
+                        singleLine = true,
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    ru.wishka.memory.ui.components.GlowButton(t("Войти"), onClick = { vm.signInToServer(password, code); code = "" }, enabled = code.isNotBlank())
+                }
+            }
+        } else Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(t("Войдите на сервер"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
             Text(
                 t("Введите пароль Memory ещё раз — так друзья увидят ваши записи и смогут вам написать. Пароль нужен один раз."),

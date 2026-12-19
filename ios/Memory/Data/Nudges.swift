@@ -5,7 +5,7 @@ import Foundation
 enum NudgeKind: String, CaseIterable { case friends, groups, reactions, follows, messages, recap, prism }
 
 /// Куда ведёт нажатие на уведомление.
-enum NudgeTarget: String { case post, group, person, chat, recap, requests, together, prism }
+enum NudgeTarget: String { case post, group, person, chat, recap, requests, together, prism, capsules }
 
 /// Персональное уведомление: не «Вы давно не заходили», а что именно
 /// случилось и почему это вам интересно — «Ваша подруга Вера только что
@@ -160,6 +160,20 @@ enum Nudges {
                      target: .post, targetId: postId)
     }
 
+    /// Друг отметил меня «вместе с» в чек-ине: подтвердить?
+    static func witnessAsk(_ person: User, postId: Int64, what: String) -> Nudge {
+        let base = tf(g(person, "%s отметил, что вы были вместе", "%s отметила, что вы были вместе"), person.firstName)
+        let tail = what.trimmingCharacters(in: .whitespaces).isEmpty ? "" : " · " + String(what.prefix(60))
+        return Nudge(kind: .friends, title: person.name, text: base + tail, target: .post, targetId: postId)
+    }
+
+    /// Друг подтвердил «были вместе» в моём чек-ине.
+    static func witnessed(_ person: User, postId: Int64) -> Nudge {
+        Nudge(kind: .reactions, title: person.name,
+              text: tf(g(person, "%s подтвердил: вы были вместе", "%s подтвердила: вы были вместе"), person.firstName),
+              target: .post, targetId: postId)
+    }
+
     /// Человек принял мою заявку в друзья.
     static func requestAccepted(_ person: User) -> Nudge {
         Nudge(kind: .follows, title: person.name,
@@ -301,6 +315,23 @@ enum Nudges {
             return newFollower(actor)
         case "comment":
             return commentedOn(actor, postId: Int64(data["postId"] ?? "") ?? 0, text: data["body"] ?? "")
+        case "witness":
+            return witnessAsk(actor, postId: Int64(data["postId"] ?? "") ?? 0, what: data["body"] ?? "")
+        case "witnessed":
+            return witnessed(actor, postId: Int64(data["postId"] ?? "") ?? 0)
+        case "series":
+            // «Продолжение следует»: body — «2 · Дом у озера»
+            let body = data["body"] ?? ""
+            let title = body.components(separatedBy: " · ").dropFirst().joined(separator: " · ")
+            return Nudge(kind: .friends, title: actor.name,
+                         text: tf(g(actor, "%s выложил продолжение «%s»", "%s выложила продолжение «%s»"), actor.firstName, title),
+                         target: .post, targetId: Int64(data["postId"] ?? "") ?? 0)
+        case "capsule_sealed":
+            return Nudge(kind: .friends, title: actor.name,
+                         text: tf(g(actor, "%s оставил вам капсулу встречи — откроется, когда увидитесь", "%s оставила вам капсулу встречи — откроется, когда увидитесь"), actor.firstName),
+                         target: .capsules)
+        case "capsule_open":
+            return Nudge(kind: .friends, title: actor.name, text: tf("Вы встретились с %s — капсулы открылись ✦", actor.firstName), target: .capsules)
         case "prism":
             let prism = Prism(id: Int64(data["prismId"] ?? "") ?? 0, author: actor, caption: data["caption"] ?? "",
                               music: "", seed: 0, likes: 0, comments: 0)

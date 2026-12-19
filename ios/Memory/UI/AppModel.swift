@@ -33,6 +33,10 @@ enum ProfileSection: String, CaseIterable {
     case premium = "Memory+"
     /// Записи, где меня отметили на фото.
     case tagged = "Отметки"
+    /// «Капсулы встречи»: запечатанные до встречи послания — мне и от меня.
+    case capsules = "Капсулы встречи"
+    /// «Созвездие»: мои люди — звёзды, яркость по общим моментам.
+    case constellation = "Созвездие"
 
     var title: String { t(rawValue) }
 }
@@ -284,6 +288,28 @@ struct UiState: Equatable {
     var storyViewersOf: Int64? = nil
     /// История звонков.
     var callLog: [CallRecord] = []
+    /// Чужие чек-ины, где я подтвердил «были вместе»: засчитаны и мне.
+    var witnessed: [WitnessedCheckIn] = []
+    /// Чек-ины друзей, где меня отметили «вместе с», а я ещё не ответил.
+    var witnessRequests: [Post] = []
+    /// Черновики записей — только на телефоне, новые первыми.
+    var drafts: [PostDraft] = []
+    /// «Капсулы встречи»: отправленные и полученные.
+    var capsules: [MeetingCapsule] = []
+    /// Серии, которых жду: номер серии → до какой части уже сказали.
+    var seriesKnown: [Int64: Int] = [:]
+    /// Открыта серия — лист с частями.
+    var openSeriesId: Int64? = nil
+    /// Части открытой серии с сервера (на телефоне могут быть не все).
+    var seriesRemote: [Post] = []
+    /// «Лента с концом»: время самой свежей записи, до которой дочитали (хранится).
+    var feedSeenAt: Date? = nil
+    /// Отметка этого запуска: что свежее — «новое» (не двигается, пока листаете).
+    var feedMark: Date? = nil
+    /// Уже виденное под отметкой развернули.
+    var feedShowSeen = false
+    /// Растёт, когда отложенная запись вышла: ленты перерисовываются.
+    var scheduleTick: Int = 0
     /// Звонок, который идёт сейчас.
     var call: ActiveCall? = nil
     /// Репост: какую запись репостят (открыта шторка).
@@ -325,6 +351,10 @@ struct UiState: Equatable {
     var notice: String? = nil
     /// Вход на сервер закрыт (вышли с этого устройства на другом) — нужно войти снова.
     var signedOut = false
+    /// Сервер просит код второго фактора, чтобы войти (карточка входа спросит его).
+    var twoFactorNeeded = false
+    /// Двухфакторный вход в «Безопасности»; nil — ещё не узнали у сервера.
+    var twoFactor: TwoFactorUi? = nil
 
     /// Кружки историй друзей (свой — отдельно).
     func storyCircles(_ now: Date) -> [StoryCircle] {
@@ -388,8 +418,9 @@ struct UiState: Equatable {
     var activityUnread: Int { Activity.unread(activity, activitySeen, blocked: blocked) }
 
     /// Полка — собирается сама из чек-инов и отметок.
-    var shelf: Shelf { Shelf.build(posts.datedCheckIns(me.id), shelfMarks) }
-    var myCheckIns: [Dated] { posts.datedCheckIns(me.id) }
+    var shelf: Shelf { Shelf.build(myCheckIns, shelfMarks) }
+    /// Свои чек-ины и подтверждённые «были вместе».
+    var myCheckIns: [Dated] { posts.datedCheckIns(me.id, witnessed: witnessed) }
     /// Подборка: kind — «film» или «book».
     func recommendations(_ kind: String, limit: Int = 6, shelf precomputed: Shelf? = nil) -> [Recommendation] {
         // Персональные рекомендации выключены в «Приватности» — ничего не подбираем
@@ -408,7 +439,7 @@ struct UiState: Equatable {
     var openGroup: MemoryGroup? { groups.first { $0.id == openGroupId } }
     var myGroups: [MemoryGroup] { groups.filter { $0.joined } }
     func postsOf(_ userId: Int) -> [Post] {
-        let own: [Post] = posts.filter { $0.author.id == userId }
+        let own: [Post] = posts.filter { $0.author.id == userId && !$0.scheduled() }
         let ids = Set(own.map(\.id))
         let more: [Post] = (personPosts[userId] ?? []).filter { !ids.contains($0.id) }
         return own + more
@@ -445,7 +476,11 @@ struct UiState: Equatable {
     }
     /// Лента без записей тех, кто в чёрном списке, и без записей закрытых
     /// профилей тех, кто вам не друг.
-    var feed: [Post] { posts.filter { !blocked.contains($0.author.id) && canSee($0.author) } }
+    var feed: [Post] { posts.filter { !blocked.contains($0.author.id) && canSee($0.author) && !$0.scheduled() } }
+    /// Свои отложенные записи — по времени выхода.
+    var scheduledPosts: [Post] {
+        posts.filter { $0.author.id == me.id && $0.scheduled() }.sorted { ($0.publishAt ?? .distantPast) < ($1.publishAt ?? .distantPast) }
+    }
     /// Лента целиком: свежее с телефона, ниже — старое с сервера (без повторов и заблокированных).
     var feedWithOlder: [Post] {
         let local = feed
@@ -496,10 +531,14 @@ struct UiState: Equatable {
     var myPosts: [Post] { posts.filter { $0.author.id == me.id } }
     /// Вкладка «Истории» под кружками: свои записи и записи друзей — новые сверху, как и в ленте.
     var friendPosts: [Post] {
-        posts.filter { (following.contains($0.author.id) || $0.author.id == me.id) && !blocked.contains($0.author.id) }
+        posts.filter { (following.contains($0.author.id) || $0.author.id == me.id) && !blocked.contains($0.author.id) && !$0.scheduled() }
     }
     /// Мои друзья — люди.
     var friends: [User] { knownPeople.filter { following.contains($0.id) } }
+    /// Мои серии — для «Продолжение следует…».
+    var mySeries: [SeriesRef] { Series.mine(posts, meId: me.id) }
+    /// Запечатанные капсулы, которые ждут меня.
+    var sealedForMe: Int { capsules.filter { $0.sealed && $0.toId == me.id }.count }
     /// Записи, где меня отметили на фото, — «Отметки» в профиле.
     var taggedPosts: [Post] {
         var seen = Set<Int64>()
@@ -524,7 +563,7 @@ struct UiState: Equatable {
         for list in personPosts.values {
             if let post = list.first(where: { $0.id == id }) { return post }
         }
-        return nil
+        return seriesRemote.first(where: { $0.id == id })
     }
 
     /// «Интересное» без заблокированных, без друзей и без того, что уже в ленте.
@@ -571,6 +610,18 @@ struct UiState: Equatable {
 }
 
 /// Сохраняемая часть состояния (см. StateStore).
+/// Двухфакторный вход — что показывает «Безопасность». setupSecret/Uri — идёт
+/// настройка; recovery — новые резервные коды, показываются один раз.
+struct TwoFactorUi: Equatable {
+    var enabled = false
+    var recoveryLeft = 0
+    var setupSecret = ""
+    var setupUri = ""
+    var recovery: [String] = []
+    var busy = false
+    var error: String? = nil
+}
+
 struct Snapshot: Codable, Equatable {
     var version: Int = Snapshot.currentVersion
     var posts: [Post]
@@ -623,6 +674,16 @@ struct Snapshot: Codable, Equatable {
     var closeFriends: Set<Int>? = nil
     var highlights: [Highlight]? = nil
     var callLog: [CallRecord]? = nil
+    /// Подтверждённые «были вместе» — засчитаны и мне.
+    var witnessed: [WitnessedCheckIn]? = nil
+    /// Черновики записей.
+    var drafts: [PostDraft]? = nil
+    /// «Лента с концом»: до какой записи дочитали.
+    var feedSeenAt: Date? = nil
+    /// «Капсулы встречи».
+    var capsules: [MeetingCapsule]? = nil
+    /// Серии, которых жду (номер → до какой части сказали).
+    var seriesKnown: [Int64: Int]? = nil
     /// Люди с сервера (Directory): кого встретили в ленте, переписках, поиске.
     var people: [DirectoryEntry]? = nil
 
@@ -1076,7 +1137,9 @@ final class AppModel {
             } else if let actor = g.actors.first {
                 openPerson(actor.id)
             }
-        case .repost, .tagged:
+        case .capsuleOpened:
+            openProfileSection(.capsules)
+        case .repost, .tagged, .witness, .witnessed, .seriesPart:
             if s.findPost(g.targetId) != nil {
                 state.openPostId = g.targetId
             } else if let actor = g.actors.first {
@@ -2650,11 +2713,11 @@ final class AppModel {
     }
 
     /// Новая запись: текст, фото и видео, чек-ин, опрос, место. Пустую (без текста и вложений) не публикуем.
-    func publish(_ text: String, media: [Attachment] = [], checkIn: CheckIn? = nil, poll: PollDraft? = nil, place: SharedPlace? = nil) {
+    func publish(_ text: String, media: [Attachment] = [], checkIn draftCheckIn: CheckIn? = nil, poll: PollDraft? = nil, place: SharedPlace? = nil, publishAt: Date? = nil, series: SeriesRef? = nil) {
         Telemetry.track(.postPublished)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let built = poll.flatMap { $0.build(newId()) }
-        if trimmed.isEmpty && media.isEmpty && checkIn == nil && built == nil { return }
+        if trimmed.isEmpty && media.isEmpty && draftCheckIn == nil && built == nil { return }
         if !postLimiter.allow(nowMs()) {
             tooOften()
             return
@@ -2669,10 +2732,30 @@ final class AppModel {
             return x
         }
         media.filter(\.isGif).forEach(rememberGif)
+        // «Вместе с» — тоже только друзья; подтверждения ставят они сами
+        let me = state.me.id
+        let checkIn: CheckIn? = draftCheckIn.map { c in
+            var x = c
+            var seen = Set<Int>()
+            x.with = Array(c.with.filter { friendIds.contains($0) && $0 != me && seen.insert($0).inserted }.prefix(maxWith))
+            x.witnessed = []
+            return x
+        }
+        // Отложенная: выйдет в publishAt (сервер выпустит сам); чек-ин не откладывается — он про «сейчас»
+        let now = clock()
+        let later: Date? = publishAt.flatMap { at in
+            checkIn == nil && at > now.addingTimeInterval(60) && at <= now.addingTimeInterval(maxScheduleSeconds) ? at : nil
+        }
         var post = Post(
             id: newId(), author: state.me, text: trimmed, minutesAgo: 0,
-            media: Array(cleanMedia.prefix(Self.maxMedia)), createdAt: clock(), checkIn: checkIn, poll: built, place: place
+            media: Array(cleanMedia.prefix(Self.maxMedia)), createdAt: later ?? now, checkIn: checkIn, poll: built, place: place
         )
+        post.publishAt = later
+        // «Продолжение следует»: следующая часть своей серии или новая (номер серии — номер первой части)
+        if let series {
+            post.series = (series.id > 0 ? Series.next(state.posts, meId: state.me.id, id: series.id) : nil)
+                ?? Series.start(post.id, title: series.title)
+        }
         // На сервер — через очередь: без сети запись видна сразу и уйдёт, когда сеть появится
         post.outboxKey = net.queuePost(post)
         let before = state
@@ -2688,6 +2771,326 @@ final class AppModel {
         state = next
         refreshNetCounters()
         kickNet()
+        if let checkIn, !checkIn.with.isEmpty { demoWitnesses(postId: post.id, with: checkIn.with) }
+        if let later {
+            state.notice = tf("Выйдет %s", scheduleTitle(later))
+            watchSchedule(later)
+        }
+    }
+
+    // MARK: - Черновики и отложенные
+
+    /// Сохранить черновик (тот же id — заменить).
+    func saveDraft(_ d: PostDraft) {
+        if d.isEmpty { return }
+        var x = d
+        x.savedAt = clock()
+        state.drafts = state.drafts.saved(x)
+        state.notice = t("Сохранено в черновики")
+    }
+
+    func deleteDraft(_ id: Int64) {
+        state.drafts.removeAll { $0.id == id }
+    }
+
+    /// Номер для нового черновика.
+    func newDraftId() -> Int64 { newId() }
+
+    /// «завтра в 09:00», «20 дек. 2026 г., 18:30» — когда выйдет запись.
+    func scheduleTitle(_ at: Date) -> String {
+        let cal = Calendar.current
+        let time = DateFormatter()
+        time.dateFormat = "HH:mm"
+        let today = cal.startOfDay(for: clock())
+        let day = cal.startOfDay(for: at)
+        if day == today { return tf("сегодня в %s", time.string(from: at)) }
+        if let tomorrow = cal.date(byAdding: .day, value: 1, to: today), day == tomorrow {
+            return tf("завтра в %s", time.string(from: at))
+        }
+        // Дата — как принято на языке интерфейса
+        let f = DateFormatter()
+        f.locale = L10n.shared.locale
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f.string(from: at)
+    }
+
+    /// Пока приложение открыто — в момент выхода перерисовать ленты.
+    private func watchSchedule(_ at: Date) {
+        guard demoReplies else { return }
+        let wait = max(0, at.timeIntervalSince(clock())) + 0.5
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            self?.state.scheduleTick += 1
+        }
+    }
+
+    /// Отложенную — опубликовать сейчас. Ещё не дошла до сервера — подождать отправки.
+    func publishNow(_ postId: Int64) {
+        guard let p = state.posts.first(where: { $0.id == postId && $0.author.id == state.me.id && $0.publishAt != nil }) else { return }
+        if !p.outboxKey.isEmpty && serverMode {
+            state.notice = t("Запись ещё отправляется — попробуйте через минуту")
+            return
+        }
+        let now = clock()
+        updatePosts(postId) { x in
+            x.publishAt = nil
+            x.createdAt = now
+        }
+        state.scheduleTick += 1
+        // На сервер — как правка записи (демо-сервер правок не хранит)
+        if isServerPost(postId) {
+            _ = net.queueCall("PATCH", "/v1/posts/\(postId)", body: ["publishAt": 0], coalesce: "schedule:\(postId)")
+            kickNet()
+        }
+    }
+
+    /// Отложенные с сервера (запланированы на другом телефоне или до
+    /// переустановки): добавить те, которых тут нет; вышедшие — показать в ленте.
+    @MainActor func syncScheduled() async throws {
+        let remote = withLocalMedia(try await net.api.scheduled())
+        let ids = Set(remote.map(\.id))
+        let known = Set(state.posts.map(\.id))
+        var posts = state.posts.map { p -> Post in
+            // Здесь ещё ждёт, а на сервере уже вышла — время пришло
+            guard p.publishAt != nil, p.outboxKey.isEmpty, isServerPost(p.id), !ids.contains(p.id) else { return p }
+            var x = p
+            x.publishAt = nil
+            return x
+        }
+        posts += remote.filter { !known.contains($0.id) }
+        if posts != state.posts {
+            state.posts = posts
+            state.scheduleTick += 1
+        }
+        if let first = state.scheduledPosts.first?.publishAt { watchSchedule(first) }
+    }
+
+    // MARK: - Чек-ин со свидетелем
+
+    /// «Да, были вместе» (confirm) или «Не со мной» в чек-ине друга.
+    /// Подтверждённый засчитывается и вам: полка, итоги, общие цели.
+    /// «Не со мной» снимает отметку целиком — и подтверждение, если было.
+    func witness(_ postId: Int64, confirm: Bool) {
+        let me = state.me.id
+        let post = state.findPost(postId) ?? state.witnessRequests.first(where: { $0.id == postId })
+        let credited = state.witnessed.first(where: { $0.postId == postId })
+        // Записи может не быть на экране (старая, вне страницы ленты) — тогда хватает засчитанного
+        let c = post?.checkIn
+        if c == nil && credited == nil { return }
+        if let post, c == nil || !(c?.with.contains(me) ?? false) || post.author.id == me { return }
+        if confirm && c == nil { return }
+        if post != nil {
+            updatePosts(postId) { p in
+                guard var ci = p.checkIn else { return }
+                if confirm {
+                    if !ci.witnessed.contains(me) { ci.witnessed.append(me) }
+                } else {
+                    ci.with.removeAll { $0 == me }
+                    ci.witnessed.removeAll { $0 == me }
+                }
+                p.checkIn = ci
+            }
+        }
+        guard let credit = c?.asWitness ?? credited?.checkIn else { return }
+        let authorId = post?.author.id ?? credited?.authorId ?? 0
+        let at = post?.createdAt ?? credited?.at ?? clock()
+        let had = credited != nil
+        if confirm && !had {
+            // Километры и книги — и в ваши общие цели «Вместе»; передумали — заберём ровно то же
+            let shares = state.together.checkInShares(credit)
+            state.witnessed.append(WitnessedCheckIn(postId: postId, authorId: authorId, checkIn: credit, at: at, goals: shares))
+            state.together = state.together.withShares(shares)
+            state.growth = state.growth.logged(GrowthEvent(type: .checkIn, at: clock(), detail: credit.activity))
+            state.notice = t("Засчитано и вам")
+        } else if !confirm {
+            if let credited { state.together = state.together.withdraw(credited.goals ?? [:]) }
+            state.witnessed.removeAll { $0.postId == postId }
+        }
+        state.witnessRequests.removeAll { $0.id == postId }
+        // Встреча подтверждена — капсулы между нами открываются (сервер сделает то же)
+        if confirm { openCapsulesWith(authorId) }
+        // На сервер — через очередь
+        if !serverMode || isServerPost(postId) {
+            _ = net.queueCall(confirm ? "POST" : "DELETE", "/v1/posts/\(postId)/witness", coalesce: "witness:\(postId)")
+            kickNet()
+        }
+    }
+
+    /// Что ждёт ответа «были вместе?» и кто подтвердил мои чек-ины. С
+    /// сервером — при входе и обновлении ленты; демо-сервер тоже умеет.
+    @MainActor func syncWitness() async throws {
+        let waiting = try await net.api.witnessRequests()
+        var mine: [Int64: CheckIn] = [:]
+        let serverId = net.session.userId
+        if serverMode && serverId > 0, let page = try? await net.api.userPosts(serverId, nil, limit: 30) {
+            for p in page.items { if let c = p.checkIn, !c.with.isEmpty { mine[p.id] = c } }
+        }
+        // Новые запросы — в ленту активности (один раз)
+        var known = Set(state.witnessRequests.map(\.id))
+        known.formUnion(state.activity.filter { $0.kind == .witness }.map(\.targetId))
+        for p in waiting where !known.contains(p.id) {
+            record(.witness, p.author, targetId: p.id, preview: p.checkIn.map { "\($0.emoji) \($0.displayTitle)" } ?? "")
+        }
+        let done = Set(state.witnessed.map(\.postId))
+        state.witnessRequests = withLocalMedia(waiting).filter { !state.blocked.contains($0.author.id) && !done.contains($0.id) }
+        if !mine.isEmpty {
+            state.posts = state.posts.map { p in
+                guard let srv = mine[p.id], var own = p.checkIn else { return p }
+                var x = p
+                own.with = srv.with
+                own.witnessed = srv.witnessed
+                x.checkIn = own
+                return x
+            }
+        }
+    }
+
+    /// Демо: друзья без сервера подтверждают «были вместе» через пару секунд.
+    private func demoWitnesses(postId: Int64, with: [Int]) {
+        guard demoReplies else { return }
+        let demo = with.filter { !isServerPerson($0) }
+        if demo.isEmpty { return }
+        let createdAt = state.posts.first(where: { $0.id == postId })?.createdAt
+        Task { @MainActor [weak self] in
+            for id in demo {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard let self, let person = Demo.person(id) else { continue }
+                let me = self.state.me.id
+                // Номер записи мог смениться на номер сервера — ищем по времени
+                guard let post = self.state.posts.first(where: { $0.author.id == me && $0.createdAt == createdAt && $0.checkIn != nil }) else { return }
+                self.state.posts = self.state.posts.map { p in
+                    guard p.id == post.id, var ci = p.checkIn, ci.with.contains(id) else { return p }
+                    var x = p
+                    if !ci.witnessed.contains(id) { ci.witnessed.append(id) }
+                    x.checkIn = ci
+                    return x
+                }
+                self.record(.witnessed, person, targetId: post.id, preview: post.checkIn.map { "\($0.emoji) \($0.displayTitle)" } ?? "")
+                self.notify(Nudges.witnessed(person, postId: post.id))
+                self.openCapsulesWith(id)
+            }
+        }
+    }
+
+    // MARK: - «Капсулы встречи»
+
+    /// Запечатать послание другу до следующей встречи. nil — получилось; иначе — почему нет.
+    @discardableResult
+    func sealCapsule(_ friendId: Int, text: String) -> String? {
+        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Capsules.maxText))
+        if clean.isEmpty { return t("Напишите, что положить в капсулу") }
+        if !state.friends.contains(where: { $0.id == friendId }) { return t("Капсулу можно оставить только другу") }
+        if !Capsules.canSeal(state.capsules, meId: state.me.id, friendId: friendId) {
+            return tf("Не больше %s запечатанных капсул одному человеку", Capsules.maxSealed)
+        }
+        let toServer = serverMode && isServerPerson(friendId)
+        let c = MeetingCapsule(id: newId(), fromId: state.me.id, toId: friendId, createdAt: clock(), text: clean, pending: toServer)
+        state.capsules.insert(c, at: 0)
+        state.notice = t("Капсула запечатана — откроется, когда встретитесь")
+        if toServer {
+            _ = net.queueCall("POST", "/v1/capsules", body: ["to": Directory.remote(friendId), "text": clean], coalesce: "capsule:\(c.id)")
+            kickNet()
+        }
+        return nil
+    }
+
+    /// Удалить: свою — в любой момент, полученную — после того как открылась.
+    func deleteCapsule(_ id: Int64) {
+        guard let c = state.capsules.first(where: { $0.id == id }) else { return }
+        if c.fromId != state.me.id && c.sealed { return }
+        state.capsules.removeAll { $0.id == id }
+        if serverMode && !c.pending {
+            _ = net.queueCall("DELETE", "/v1/capsules/\(id)", coalesce: "capsule-del:\(id)")
+            kickNet()
+        }
+    }
+
+    /// Встреча с другом подтверждена: открыть капсулы между нами.
+    private func openCapsulesWith(_ friendId: Int) {
+        let r = Capsules.open(state.capsules, meId: state.me.id, friendId: friendId, now: clock())
+        if r.opened == 0 { return }
+        state.capsules = r.list
+        state.notice = t("Вы встретились — капсулы открылись ✦")
+        record(.capsuleOpened, personById(friendId), count: r.opened)
+    }
+
+    /// Капсулы с сервера: он главный. Открылись, пока нас не было, — в колокольчик.
+    @MainActor func syncCapsules() async throws {
+        let remote = try await net.api.capsules()
+        let me = state.me.id
+        let opened = Dictionary(grouping: Capsules.newlyOpened(before: state.capsules, after: remote)) { $0.peer(me) }
+        for (peer, list) in opened { record(.capsuleOpened, personById(peer), count: list.count) }
+        // Ещё не дошедшие до сервера — оставить, пока сервер не вернёт такую же; демо-друзьям — тоже
+        let waiting = state.capsules.filter { c in
+            (c.pending && !remote.contains { $0.text == c.text && $0.toId == c.toId }) || (!c.pending && !isServerPerson(c.peer(me)))
+        }
+        state.capsules = (waiting + remote).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// Человек по номеру: друг, демо или знакомый с сервера.
+    private func personById(_ id: Int) -> User? {
+        state.friends.first { $0.id == id } ?? Demo.person(id) ?? Directory.get(id)
+    }
+
+    // MARK: - «Продолжение следует»
+
+    /// Открыть серию: части по порядку; с сервера — те, что есть только там.
+    func openSeries(_ id: Int64) {
+        state.openSeriesId = id
+        state.seriesRemote = []
+        guard isServerPost(id), demoReplies else { return }
+        Task { @MainActor [weak self] in
+            guard let self, let r = try? await self.net.api.series(id), self.state.openSeriesId == id else { return }
+            let shown = self.withLocalMedia(r.posts)
+            self.state.seriesRemote = shown
+            // Сервер помнит, жду ли я — телефон мог забыть (переустановка)
+            if r.following && self.state.seriesKnown[id] == nil {
+                self.state.seriesKnown[id] = shown.compactMap { $0.series?.part }.max() ?? 0
+            }
+        }
+    }
+
+    func closeSeries() {
+        state.openSeriesId = nil
+        state.seriesRemote = []
+    }
+
+    /// Открыть запись поверх экрана (часть серии): лист серии закрывается, её части остаются под рукой.
+    func openPost(_ id: Int64) {
+        state.openPostId = id
+        state.openSeriesId = nil
+        state.activityOpen = false
+        state.searchOpen = false
+    }
+
+    /// «Ждать продолжения»: о новой части скажет колокольчик (и пуш с сервера).
+    func toggleSeriesFollow(_ id: Int64) {
+        let on = state.seriesKnown[id] == nil
+        let parts = Series.parts(state.posts + state.olderFeed + state.seriesRemote, id: id)
+        if parts.contains(where: { $0.author.id == state.me.id }) { return }
+        if on {
+            state.seriesKnown[id] = parts.compactMap { $0.series?.part }.max() ?? 0
+            state.notice = t("Скажем, когда выйдет продолжение")
+        } else {
+            state.seriesKnown[id] = nil
+        }
+        if isServerPost(id) {
+            _ = net.queueCall(on ? "PUT" : "DELETE", "/v1/series/\(id)/follow", body: [:], coalesce: "series:\(id)")
+            kickNet()
+        }
+    }
+
+    /// Вышли новые части серий, которых я жду — в колокольчик (один раз каждая).
+    private func noticeSeriesParts() {
+        if state.seriesKnown.isEmpty { return }
+        let r = Series.fresh(state.posts + state.olderFeed, meId: state.me.id, known: state.seriesKnown)
+        if r.posts.isEmpty { return }
+        state.seriesKnown = r.known
+        for p in r.posts {
+            guard let s = p.series else { continue }
+            record(.seriesPart, p.author, targetId: p.id, preview: "\(s.part) · \(s.title)")
+        }
     }
 
     private func echoFor(_ c: CheckIn, before: UiState, after: UiState) -> CheckInEcho {
@@ -4120,12 +4523,16 @@ final class AppModel {
 
     /// Идёт вход с плашки «Войдите на сервер».
     @ObservationIgnored private var serverSignIn: Task<Void, Never>?
+    /// Пароль, с которым сервер ответил «нужен код»: только в памяти, пока не введут код.
+    @ObservationIgnored private var secondFactorPassword: String?
 
     /// Плашка «Войдите на сервер»: пароль спрашивается один раз (телефон хранит
     /// только его отпечаток). Неверный пароль на сервер не уходит — иначе
     /// сервер завёл бы аккаунт с ним.
-    func signInToServer(_ password: String) {
+    func signInToServer(_ typed: String, code: String? = nil) {
         if serverSignIn != nil { return }
+        // Второй шаг двухфакторного входа: пароль уже проверен — хватит кода
+        let password = typed.isEmpty ? (secondFactorPassword ?? "") : typed
         let check = passwordCheck
         serverSignIn = Task { @MainActor [weak self] in
             defer { self?.serverSignIn = nil }
@@ -4140,7 +4547,8 @@ final class AppModel {
                 return
             }
             self.net.session.clear()
-            await self.startSessionNow(login: self.state.me.handle, password: password, fresh: false)
+            await self.startSessionNow(login: self.state.me.handle, password: password, fresh: false, code: code)
+            if self.state.twoFactorNeeded { return }
             if self.state.signedOut || !self.net.session.signedIn {
                 self.state.notice = t("Не получилось — проверьте сеть")
                 return
@@ -4217,13 +4625,13 @@ final class AppModel {
         }
     }
 
-    @MainActor func startSessionNow(login: String, password: String?, fresh: Bool) async {
+    @MainActor func startSessionNow(login: String, password: String?, fresh: Bool, code: String? = nil) async {
         let n = net
         // Вторая попытка — если сохранённые токены сервер уже не знает
         // (демо-сервер новый при каждом запуске, вышли на другом устройстве)
         for attempt in 0..<2 {
             if !n.session.signedIn {
-                let entered = await signInOrRegister(n, login: login, password: password)
+                let entered = await signInOrRegister(n, login: login, password: password, code: code)
                 if !entered { return }
                 // Что ждало входа — отправить сразу; живой канал — с новым токеном в onSignedIn
                 n.retryAuth()
@@ -4260,13 +4668,26 @@ final class AppModel {
 
     /// Войти; настоящий сервер этот аккаунт ещё не знает (заведён на
     /// телефоне) — завести там. false — не вышло.
-    @MainActor private func signInOrRegister(_ n: Net, login: String, password: String?) async -> Bool {
+    @MainActor private func signInOrRegister(_ n: Net, login: String, password: String?, code: String? = nil) async -> Bool {
         let secret: String = password ?? ""
         do {
-            try await n.signIn(login: login, password: secret, device: deviceName, platform: "ios")
+            try await n.signIn(login: login, password: secret, device: deviceName, platform: "ios", code: code)
+            secondFactorPassword = nil
+            // Вошли: карточку входа убрать сразу — даже если профиль дальше не придёт
+            state.twoFactorNeeded = false
+            state.signedOut = false
             return true
         } catch {
             let e = NetError.of(error)
+            // Двухфакторный вход: пароль верный, нужен код. Заводить аккаунт заново
+            // нельзя (он есть) — спросим код в карточке входа; пароль подождёт в памяти
+            if e.secondFactor {
+                secondFactorPassword = password
+                state.signedOut = true
+                state.twoFactorNeeded = true
+                if let code, !code.isEmpty { state.notice = t("Код не подходит") }
+                return false
+            }
             if e.kind == .auth && !secret.isEmpty {
                 let name = state.me.name
                 let made: Void? = try? await n.api.register(login: login, password: secret, name: name, device: deviceName, platform: "ios")
@@ -4293,6 +4714,7 @@ final class AppModel {
             try? await syncChats()
             try? await syncPersonal()
             try? await syncFollows()
+            try? await syncCapsules()
             try? await syncStories()
             if (try? await syncMyHighlights()) != nil { pushHighlights() }
             try? await syncCommunities()
@@ -4410,6 +4832,116 @@ final class AppModel {
         let privacy: Privacy = Json.object(o, "privacy").map { codec.privacyOf($0) } ?? state.privacy
         applyMe(me)
         state.privacy = privacy
+    }
+
+    // MARK: - Двухфакторный вход
+
+    private func twoFactorError(_ e: NetError, password: Bool) -> String {
+        if e.code == 429 { return t("Слишком много попыток — подождите 15 минут") }
+        if e.code == 403 { return password ? t("Пароль или код не подходит") : t("Код не подходит — проверьте время на телефоне") }
+        if e.kind == .offline { return t("Нет сети — попробуйте позже") }
+        return t("Не получилось — проверьте сеть")
+    }
+
+    /// Шаг настройки: занято → работа → новое состояние или понятная ошибка.
+    @MainActor private func twoFactorStep(password: Bool = true, _ work: (TwoFactorUi) async throws -> TwoFactorUi) async {
+        var now = state.twoFactor ?? TwoFactorUi()
+        now.busy = true
+        now.error = nil
+        state.twoFactor = now
+        var next: TwoFactorUi
+        do {
+            next = try await work(now)
+        } catch {
+            let e = NetError.of(error)
+            if e.kind == .auth && e.code == 401 { state.signedOut = true }
+            next = now
+            next.error = twoFactorError(e, password: password)
+        }
+        next.busy = false
+        state.twoFactor = next
+    }
+
+    private func launch(_ job: @escaping @MainActor (AppModel) async -> Void) {
+        if !demoReplies { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await job(self)
+        }
+    }
+
+    /// Узнать у сервера, включён ли (при открытии «Безопасности»).
+    func loadTwoFactor() { launch { await $0.loadTwoFactorNow() } }
+
+    @MainActor func loadTwoFactorNow() async {
+        let api = net.api
+        await twoFactorStep { ui in
+            let st = try await api.twoFactorStatus()
+            var x = ui
+            x.enabled = st.enabled
+            x.recoveryLeft = st.recoveryLeft
+            return x
+        }
+    }
+
+    /// Шаг 1: по паролю — секрет для приложения-аутентификатора.
+    func startTwoFactor(_ password: String) { launch { await $0.startTwoFactorNow(password) } }
+
+    @MainActor func startTwoFactorNow(_ password: String) async {
+        let api = net.api
+        await twoFactorStep { ui in
+            let (secret, uri) = try await api.twoFactorSetup(password: password)
+            var x = ui
+            x.setupSecret = secret
+            x.setupUri = uri
+            return x
+        }
+    }
+
+    /// Шаг 2: код из приложения — включено; резервные коды показать один раз.
+    func confirmTwoFactor(_ code: String) { launch { await $0.confirmTwoFactorNow(code) } }
+
+    @MainActor func confirmTwoFactorNow(_ code: String) async {
+        let api = net.api
+        await twoFactorStep(password: false) { ui in
+            let recovery = try await api.twoFactorEnable(code: code)
+            var x = ui
+            x.enabled = true
+            x.recoveryLeft = recovery.count
+            x.setupSecret = ""
+            x.setupUri = ""
+            x.recovery = recovery
+            return x
+        }
+    }
+
+    func disableTwoFactor(_ password: String, code: String) {
+        let api = net.api
+        launch { m in await m.twoFactorStep { _ in
+            try await api.twoFactorDisable(password: password, code: code)
+            return TwoFactorUi()
+        } }
+    }
+
+    func newRecoveryCodes(_ password: String, code: String) {
+        let api = net.api
+        launch { m in await m.twoFactorStep { ui in
+            let recovery = try await api.twoFactorRecovery(password: password, code: code)
+            var x = ui
+            x.recoveryLeft = recovery.count
+            x.recovery = recovery
+            return x
+        } }
+    }
+
+    /// Резервные коды сохранили — убрать с экрана.
+    func dismissRecoveryCodes() { state.twoFactor?.recovery = [] }
+
+    /// Передумали настраивать — секрет с экрана убрать (без кода на сервере он не включится).
+    func cancelTwoFactorSetup() {
+        state.twoFactor?.setupSecret = ""
+        state.twoFactor?.setupUri = ""
+        state.twoFactor?.error = nil
     }
 
     func loadDevices() {
@@ -4620,6 +5152,7 @@ final class AppModel {
         state.olderFeed = items
         state.peopleVersion = Directory.version
         state.feedPaging = paging
+        noticeSeriesParts()
     }
 
     /// Какие файлы с сервера уже качаются — чтобы не дважды.
@@ -4888,9 +5421,14 @@ final class AppModel {
         let me = state.me.id
         var s = state
         s.posts = s.posts.map { p -> Post in
-            guard p.author.id == me, let id = posts[p.id] else { return p }
-            var x = Self.renumbered(p, id)
-            x.outboxKey = ""
+            guard p.author.id == me else { return p }
+            var x = p
+            if let id = posts[p.id] {
+                x = Self.renumbered(p, id)
+                x.outboxKey = ""
+            }
+            // Серия, начатая этой записью, — тоже с номером сервера
+            if let sr = x.series, let id = posts[sr.id] { x.series?.id = id }
             return x
         }
         s.stories = s.stories.map { st -> Story in
@@ -4976,6 +5514,8 @@ final class AppModel {
         x.place = p.place
         x.outboxKey = p.outboxKey
         x.commentsOff = p.commentsOff
+        x.publishAt = p.publishAt
+        x.series = p.series
         return x
     }
 
@@ -5054,8 +5594,24 @@ final class AppModel {
         refreshNetCounters()
     }
 
+    /// «Лента с концом»: дочитали до отметки — запомнить (отметка этого запуска остаётся).
+    func markFeedSeen() {
+        let at = FeedEnd.seenAt(state.feedWithOlder, before: state.feedSeenAt)
+        if at != state.feedSeenAt { state.feedSeenAt = at }
+    }
+
+    /// Показать то, что уже видели (под отметкой «Новое закончилось»).
+    func showSeenFeed() { state.feedShowSeen = true }
+
+    /// Обновили ленту вручную: всё виденное — под отметку.
+    func restartFeedEnd() {
+        state.feedMark = state.feedSeenAt
+        state.feedShowSeen = false
+    }
+
     /// Потянули ленту вниз: заново с сервера.
     func refreshFeed() {
+        restartFeedEnd()
         if !demoReplies { return }
         Task { @MainActor [weak self] in
             await self?.refreshFeedNow()
@@ -5067,7 +5623,10 @@ final class AppModel {
         await pager.refresh()
         publishFeed()
         refreshNetCounters()
+        try? await syncWitness()
         if serverMode {
+            try? await syncScheduled()
+            try? await syncCapsules()
             try? await syncStories()
             await refreshExplore()
         }
@@ -6407,6 +6966,8 @@ final class AppModel {
             }
         case .requests:
             openProfileSection(.requests)
+        case .capsules:
+            openProfileSection(.capsules)
         case .prism:
             selectTab(.prism)
             if state.prisms.contains(where: { $0.id == nudge.targetId }) { state.prismStartId = nudge.targetId }
@@ -6438,7 +6999,7 @@ final class AppModel {
 
     /// Итоги за период.
     func recap(_ period: RecapPeriod, year: Int, month: Int) -> Recap {
-        Recap.compute(me: state.me, posts: state.posts, prisms: state.prisms, period: period, year: year, month: month)
+        Recap.compute(me: state.me, posts: state.posts, prisms: state.prisms, period: period, year: year, month: month, witnessed: state.witnessed)
     }
 
     /// В начале месяца — уведомление об итогах прошлого (если было что
@@ -7065,7 +7626,11 @@ final class AppModel {
             activity: LossyList(state.activity), activitySeen: state.activitySeen,
             searchHistory: state.searchHistory,
             stories: state.stories, seenStories: state.seenStories, closeFriends: state.closeFriends,
-            highlights: state.highlights, callLog: state.callLog
+            highlights: state.highlights, callLog: state.callLog, witnessed: state.witnessed,
+            drafts: state.drafts,
+            feedSeenAt: state.feedSeenAt,
+            capsules: state.capsules,
+            seriesKnown: state.seriesKnown
         )
     }
 
@@ -7139,6 +7704,13 @@ final class AppModel {
         s.closeFriends = snapshot.closeFriends ?? []
         s.highlights = snapshot.highlights ?? []
         s.callLog = snapshot.callLog ?? []
+        s.witnessed = snapshot.witnessed ?? []
+        s.drafts = snapshot.drafts ?? []
+        s.feedSeenAt = snapshot.feedSeenAt
+        s.capsules = snapshot.capsules ?? []
+        s.seriesKnown = snapshot.seriesKnown ?? [:]
+        s.feedMark = snapshot.feedSeenAt
+        s.feedShowSeen = false
         s.applyMe(s.me)
         state = s
         refreshPlan()

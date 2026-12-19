@@ -68,7 +68,11 @@ fun copyText(context: Context, label: String, text: String, toast: String = t("�
  * после «Новые коды». Закрыть можно, только отметив, что коды сохранены.
  */
 @Composable
-fun RecoveryCodesDialog(codes: List<String>, onDone: () -> Unit) {
+fun RecoveryCodesDialog(
+    codes: List<String>,
+    onDone: () -> Unit,
+    explain: String = t("Если забудете пароль, войдите по одному из этих кодов. Каждый код работает один раз. Сохраните их там, где их не увидят другие: в менеджере паролей или на бумаге."),
+) {
     val context = LocalContext.current
     var saved by remember { mutableStateOf(false) }
     AlertDialog(
@@ -78,7 +82,7 @@ fun RecoveryCodesDialog(codes: List<String>, onDone: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    t("Если забудете пароль, войдите по одному из этих кодов. Каждый код работает один раз. Сохраните их там, где их не увидят другие: в менеджере паролей или на бумаге."),
+                    explain,
                     style = MaterialTheme.typography.bodyMedium,
                     color = Palette.Mist,
                 )
@@ -287,5 +291,5 @@ fun RecoverySettings(actions: RecoveryActions, caption: @Composable (String) -> 
             }
         }
     }
-    codes?.let { RecoveryCodesDialog(it) { codes = null } }
+    codes?.let { RecoveryCodesDialog(it, onDone = { codes = null }) }
 }

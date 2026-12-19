@@ -551,3 +551,330 @@ final class Round31Tests: XCTestCase {
         XCTAssertEqual("12 345", bigNumber(12_345))
     }
 }
+
+/// Чек-ин со свидетелем: отметить друзей «вместе с», подтвердить — засчитано
+/// и вам. Те же проверки, что WitnessTest на Android.
+final class WitnessTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    private func makeModel() -> AppModel {
+        let clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        return AppModel(clock: { clock.now }, demoReplies: false)
+    }
+
+    func testCompanionsAreOnlyFriendsAndConfirmationIsNotTrusted() {
+        let model = makeModel()
+        guard let friend = model.state.following.sorted().first else { return XCTFail("нет друзей") }
+        var run = activity("run")!.checkIn("Парк", 5)
+        run.with = [friend, 987_654, model.state.me.id]
+        run.witnessed = [friend]
+        model.publish("", checkIn: run)
+        let c = model.state.posts.first!.checkIn!
+        XCTAssertEqual([friend], c.with)
+        XCTAssertTrue(c.witnessed.isEmpty)
+        XCTAssertTrue(c.waitsFor(friend))
+    }
+
+    @MainActor func testConfirmCountsForWitness() async throws {
+        let model = makeModel()
+        model.joinGoal("km")
+        func km() -> CommunityGoal { model.state.together.goals.first { $0.id == "km" }! }
+        let goalBefore = km()
+        try await model.syncWitness()
+        XCTAssertEqual(1, model.state.witnessRequests.count)
+        let ask = model.state.witnessRequests[0]
+        XCTAssertTrue(model.state.activity.contains { $0.kind == .witness && $0.targetId == ask.id })
+        let before = model.state.movedKm
+
+        model.witness(ask.id, confirm: true)
+        XCTAssertTrue(model.state.witnessRequests.isEmpty)
+        XCTAssertEqual(before + 6, model.state.movedKm, accuracy: 0.001)
+        XCTAssertEqual(ask.id, model.state.witnessed.first?.postId)
+        // 6 км — и в общую цель
+        XCTAssertEqual(goalBefore.total + 6, km().total, accuracy: 0.001)
+        XCTAssertEqual(goalBefore.mine + 6, km().mine, accuracy: 0.001)
+        // Повтор не засчитывает дважды
+        model.witness(ask.id, confirm: true)
+        XCTAssertEqual(1, model.state.witnessed.count)
+        // Передумали — «Не со мной»: снято
+        model.witness(ask.id, confirm: false)
+        XCTAssertTrue(model.state.witnessed.isEmpty)
+        XCTAssertEqual(before, model.state.movedKm, accuracy: 0.001)
+        // …и из общей цели — ровно столько же, участие остаётся
+        XCTAssertEqual(goalBefore.total, km().total, accuracy: 0.001)
+        XCTAssertEqual(goalBefore.mine, km().mine, accuracy: 0.001)
+        XCTAssertTrue(km().joined)
+    }
+
+    func testWitnessDoesNotTakeAuthorsRating() {
+        var movie = activity("movie")!.checkIn("Дюна", 0, rating: 5)
+        movie.with = [7]
+        movie.witnessed = [7]
+        let w = movie.asWitness
+        XCTAssertEqual(0, w.rating)
+        XCTAssertTrue(w.with.isEmpty)
+        XCTAssertEqual("Дюна", w.subject)
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let d = cal.dateComponents([.year, .month], from: at)
+        let recap = Recap.compute(me: Demo.me, posts: [], prisms: [], period: .month, year: d.year!, month: d.month!,
+                                  calendar: cal, witnessed: [WitnessedCheckIn(postId: 1, authorId: 7, checkIn: w, at: at)])
+        XCTAssertEqual(1, recap.checkIns)
+    }
+}
+
+/// Двухфакторный вход: коды TOTP, включение в «Безопасности», вход с кодом
+/// (на демо-сервере). Те же проверки, что TwoFactorTest на Android.
+final class TwoFactorTests: XCTestCase {
+    private let clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+    private var now: Int64 { Json.ms(clock.now) }
+
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    func testTotpMatchesRfc6238() {
+        let key = Array("12345678901234567890".utf8)
+        XCTAssertEqual("287082", Totp.code(key: key, step: 59 / 30))
+        XCTAssertEqual("081804", Totp.code(key: key, step: 1111111109 / 30))
+        XCTAssertEqual("005924", Totp.code(key: key, step: 1234567890 / 30))
+        let secret = Totp.newSecret()
+        XCTAssertEqual(32, secret.count)
+        XCTAssertEqual(20, Totp.base32Decode(secret)?.count)
+        XCTAssertEqual(secret, Totp.base32(Totp.base32Decode(Totp.grouped(secret).lowercased())!))
+        let step = Totp.check(Totp.code(secret, atMs: now), secret: secret, nowMs: now + 20_000)
+        XCTAssertNotNil(step)
+        XCTAssertNil(Totp.check(Totp.code(secret, atMs: now), secret: secret, nowMs: now, lastStep: step!))
+        XCTAssertNil(Totp.check("12345", secret: secret, nowMs: now))
+        XCTAssertNotNil(Totp.recoveryCode().range(of: "^[a-z2-7]{4}-[a-z2-7]{4}$", options: .regularExpression))
+    }
+
+    @MainActor func testEnableThenSignInWithCode() async throws {
+        let clock = self.clock
+        let vm = AppModel(clock: { clock.now }, demoReplies: false)
+        let me: () -> User = { [weak vm] in vm?.state.me ?? Demo.me }
+        vm.attachNet(Net.demo(clock: { Json.ms(clock.now) }, me: me, tokens: MemoryStore(), login: "demo"))
+        await vm.startSessionNow(login: "demo", password: "x", fresh: false)
+        XCTAssertTrue(vm.net.session.signedIn)
+
+        await vm.loadTwoFactorNow()
+        XCTAssertEqual(false, vm.state.twoFactor?.enabled)
+        await vm.startTwoFactorNow("x")
+        let secret = try XCTUnwrap(vm.state.twoFactor?.setupSecret)
+        XCTAssertTrue(vm.state.twoFactor?.setupUri.hasPrefix("otpauth://totp/Memory:") == true)
+        await vm.confirmTwoFactorNow(Totp.code(secret, atMs: now))
+        XCTAssertEqual(true, vm.state.twoFactor?.enabled)
+        let recovery = try XCTUnwrap(vm.state.twoFactor?.recovery)
+        XCTAssertEqual(10, recovery.count)
+
+        // Без кода — карточка просит код, аккаунт заново не заводится
+        vm.net.session.clear()
+        await vm.startSessionNow(login: "demo", password: "x", fresh: false)
+        XCTAssertTrue(vm.state.twoFactorNeeded)
+        XCTAssertFalse(vm.net.session.signedIn)
+
+        // Код из приложения (следующее окно — прежний уже использован)
+        clock.now = clock.now.addingTimeInterval(30)
+        await vm.startSessionNow(login: "demo", password: "x", fresh: false, code: Totp.code(secret, atMs: now))
+        XCTAssertFalse(vm.state.twoFactorNeeded)
+        XCTAssertTrue(vm.net.session.signedIn)
+
+        // Резервный код — один раз
+        vm.net.session.clear()
+        await vm.startSessionNow(login: "demo", password: "x", fresh: false, code: recovery[0])
+        XCTAssertTrue(vm.net.session.signedIn)
+        vm.net.session.clear()
+        await vm.startSessionNow(login: "demo", password: "x", fresh: false, code: recovery[0])
+        XCTAssertTrue(vm.state.twoFactorNeeded)
+    }
+}
+
+/// Черновики (на телефоне) и отложенные записи (выходят сами).
+/// Те же проверки, что DraftsTest на Android.
+final class DraftsTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    func testDraftsReplaceKeepLimitAndSurviveSaving() throws {
+        let a = PostDraft(id: 1, text: "Первый")
+        let b = PostDraft(id: 2, text: "", poll: PollDraft(question: "Куда?", options: ["Горы", "Море"]),
+                          place: SharedPlace(lat: 55, lon: 37, title: "Парк"))
+        var list = [PostDraft]().saved(a).saved(b)
+        XCTAssertEqual([2, 1], list.map(\.id))
+        // Тот же черновик — заменяется и поднимается наверх
+        var edited = a
+        edited.text = "Первый, правка"
+        list = list.saved(edited)
+        XCTAssertEqual([1, 2], list.map(\.id))
+        XCTAssertEqual("Первый, правка", list.first?.text)
+        // Пустой не сохраняется; больше предела — старые уходят
+        XCTAssertEqual(list, list.saved(PostDraft(id: 3, text: "  ")))
+        let many = (1...40).reduce([PostDraft]()) { acc, i in acc.saved(PostDraft(id: Int64(i), text: "№\(i)")) }
+        XCTAssertEqual(PostDraft.limit, many.count)
+        XCTAssertEqual(40, many.first?.id)
+        XCTAssertEqual("📊 Куда?", b.preview)
+
+        // Сохранение на диск: опрос, место и чек-ин на месте
+        let vm = AppModel(demoReplies: false)
+        let run = activity("run")!.checkIn("Парк", 5)
+        vm.saveDraft(b)
+        vm.saveDraft(PostDraft(id: 5, text: "С чек-ином", checkIn: run))
+        let data = try JSONEncoder().encode(vm.snapshot())
+        let back = AppModel(demoReplies: false)
+        back.restore(try JSONDecoder().decode(Snapshot.self, from: data))
+        XCTAssertEqual([5, 2], back.state.drafts.map(\.id))
+        XCTAssertEqual(run, back.state.drafts[0].checkIn)
+        XCTAssertEqual(b.poll, back.state.drafts[1].poll)
+        XCTAssertEqual(b.place, back.state.drafts[1].place)
+        back.deleteDraft(5)
+        XCTAssertEqual([2], back.state.drafts.map(\.id))
+    }
+
+    func testScheduledPostWaitsAndPublishesNow() {
+        let vm = AppModel(demoReplies: false)
+        let inHour = Date().addingTimeInterval(60 * 60)
+        vm.publish("Завтра расскажу", publishAt: inHour)
+        let post = vm.state.posts[0]
+        XCTAssertEqual(inHour, post.publishAt)
+        // Не в ленте и не на своей странице — в «Запланированных»
+        XCTAssertFalse(vm.state.feed.contains { $0.id == post.id })
+        XCTAssertFalse(vm.state.postsOf(vm.state.me.id).contains { $0.id == post.id })
+        XCTAssertEqual([post.id], vm.state.scheduledPosts.map(\.id))
+        // Ушла бы на сервер с publishAt
+        XCTAssertEqual(Json.ms(inHour), Json.long(ApiCodec(me: Demo.me).postJson(post), "publishAt"))
+
+        vm.publishNow(post.id)
+        XCTAssertTrue(vm.state.feed.contains { $0.id == post.id })
+        XCTAssertTrue(vm.state.scheduledPosts.isEmpty)
+
+        // Чек-ин не откладывается; время в прошлом — обычная запись
+        vm.publish("", checkIn: activity("run")!.checkIn("Парк", 3), publishAt: inHour)
+        XCTAssertNil(vm.state.posts[0].publishAt)
+        vm.publish("Сейчас", publishAt: Date().addingTimeInterval(-1))
+        XCTAssertNil(vm.state.posts[0].publishAt)
+    }
+}
+
+/// «Лента с концом», «Продолжение следует», «Капсулы встречи», «Созвездие».
+/// Те же проверки, что MomentsTest на Android.
+final class MomentsTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    private func post(_ id: Int64, _ author: Int, _ at: Double, series: SeriesRef? = nil) -> Post {
+        var p = Post(id: id, author: Demo.person(author)!, text: "запись \(id)", minutesAgo: 0)
+        p.createdAt = Date(timeIntervalSince1970: at)
+        p.series = series
+        return p
+    }
+
+    func testFeedEndSplitsNewFromSeen() throws {
+        let me = Demo.me.id
+        let posts = [post(5, 2, 500), post(4, me, 450), post(3, 4, 300), post(2, 2, 200)]
+        XCTAssertEqual(posts.map(\.id), FeedEnd.split(posts, mark: nil, meId: me).fresh.map(\.id))
+        let parts = FeedEnd.split(posts, mark: Date(timeIntervalSince1970: 300), meId: me)
+        XCTAssertEqual([5], parts.fresh.map(\.id))
+        XCTAssertEqual([4, 3, 2], parts.seen.map(\.id))
+        XCTAssertEqual(Date(timeIntervalSince1970: 500), FeedEnd.seenAt(posts, before: Date(timeIntervalSince1970: 300)))
+
+        let vm = AppModel(demoReplies: false)
+        XCTAssertNil(vm.state.feedMark)
+        vm.publish("Свежая запись")
+        vm.markFeedSeen()
+        let seenAt = try XCTUnwrap(vm.state.feedSeenAt)
+        XCTAssertNil(vm.state.feedMark)
+        let back = AppModel(demoReplies: false)
+        back.restore(try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(vm.snapshot())))
+        XCTAssertEqual(seenAt.timeIntervalSince1970, try XCTUnwrap(back.state.feedMark).timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertFalse(back.state.feedShowSeen)
+        back.showSeenFeed()
+        XCTAssertTrue(back.state.feedShowSeen)
+    }
+
+    func testSeriesPartsAndWaitingForMore() {
+        let me = Demo.me.id
+        let vm = AppModel(demoReplies: false)
+        vm.publish("Как мы строили дом", series: SeriesRef(id: 0, title: "  Дом у озера ", part: 1))
+        let first = vm.state.posts[0]
+        XCTAssertEqual(SeriesRef(id: first.id, title: "Дом у озера", part: 1), first.series)
+        vm.publish("Фундамент", series: vm.state.mySeries[0])
+        XCTAssertEqual(SeriesRef(id: first.id, title: "Дом у озера", part: 2), vm.state.posts[0].series)
+        XCTAssertEqual([1, 2], Series.parts(vm.state.posts, id: first.id).compactMap { $0.series?.part })
+        XCTAssertNil(Series.start(1, title: "   "))
+
+        let theirs = [post(10, 2, 100, series: SeriesRef(id: 10, title: "Ночное небо", part: 1))]
+        XCTAssertTrue(Series.fresh(theirs, meId: me, known: [10: 1]).posts.isEmpty)
+        let withNext = theirs + [post(11, 2, 200, series: SeriesRef(id: 10, title: "Ночное небо", part: 2))]
+        let r = Series.fresh(withNext, meId: me, known: [10: 1])
+        XCTAssertEqual([11], r.posts.map(\.id))
+        XCTAssertEqual(2, r.known[10])
+        XCTAssertTrue(Series.fresh(withNext, meId: me, known: r.known).posts.isEmpty)
+        XCTAssertTrue(Series.fresh(withNext, meId: me, known: [:]).posts.isEmpty)
+
+        let codec = ApiCodec(me: Demo.me)
+        let json = codec.postJson(vm.state.posts[0])
+        XCTAssertEqual(2, codec.postOf(json)?.series?.part)
+    }
+
+    @MainActor func testCapsuleOpensWhenWeMeet() async throws {
+        let vm = AppModel(demoReplies: false)
+        let me = vm.state.me.id
+        let vera = try XCTUnwrap(Demo.person(2))
+        XCTAssertEqual("Напишите, что положить в капсулу", vm.sealCapsule(vera.id, text: "  "))
+        XCTAssertNil(vm.sealCapsule(vera.id, text: "Спасибо, что тогда приехала"))
+        XCTAssertTrue(vm.state.capsules[0].sealed)
+
+        // Встреча: Вера отметила меня в чек-ине (демо-сервер), я подтвердил — открылась
+        try await vm.syncWitness()
+        let ask = try XCTUnwrap(vm.state.witnessRequests.first)
+        XCTAssertEqual(vera.id, ask.author.id)
+        vm.witness(ask.id, confirm: true)
+        XCTAssertFalse(vm.state.capsules[0].sealed)
+        XCTAssertTrue(vm.state.activity.contains { $0.kind == .capsuleOpened && $0.actorId == vera.id })
+
+        let now = Date()
+        let list = [MeetingCapsule(id: 1, fromId: me, toId: vera.id, createdAt: now),
+                    MeetingCapsule(id: 2, fromId: 4, toId: me, createdAt: now),
+                    MeetingCapsule(id: 3, fromId: me, toId: 4, createdAt: now, openedAt: now)]
+        let opened = Capsules.open(list, meId: me, friendId: 4, now: now)
+        XCTAssertEqual(1, opened.opened)
+        XCTAssertEqual([true, false, false], opened.list.map(\.sealed))
+        let full = (1...Capsules.maxSealed).map { MeetingCapsule(id: Int64($0), fromId: me, toId: vera.id, createdAt: now) }
+        XCTAssertFalse(Capsules.canSeal(full, meId: me, friendId: vera.id))
+        XCTAssertTrue(Capsules.canSeal(full, meId: me, friendId: 4))
+
+        let back = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(vm.snapshot()))
+        XCTAssertEqual(vm.state.capsules.count, back.capsules?.count)
+    }
+
+    func testConstellationBrightensWithSharedMoments() throws {
+        let me = Demo.me.id
+        let vera = try XCTUnwrap(Demo.person(2))
+        let alina = try XCTUnwrap(Demo.person(4))
+        var run = activity("run")!.checkIn("Парк", 5)
+        run.with = [vera.id]
+        run.witnessed = [vera.id]
+        var p = Post(id: 1, author: Demo.me, text: "", minutesAgo: 0)
+        p.createdAt = Date(timeIntervalSince1970: 50)
+        p.checkIn = run
+        let stars = Constellation.build(meId: me, friends: [vera, alina], posts: [p], chats: [], witnessed: [], capsules: [])
+        XCTAssertEqual([vera.id, alina.id], stars.map(\.id))
+        XCTAssertEqual(1, stars[0].together)
+        XCTAssertGreaterThan(stars[0].brightness, stars[1].brightness)
+        XCTAssertLessThan(stars[0].x * stars[0].x + stars[0].y * stars[0].y, stars[1].x * stars[1].x + stars[1].y * stars[1].y)
+        XCTAssertTrue(Constellation.build(meId: me, friends: [], posts: [p], chats: [], witnessed: [], capsules: []).isEmpty)
+    }
+}

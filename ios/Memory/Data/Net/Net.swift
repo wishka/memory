@@ -334,8 +334,8 @@ final class Net {
     }
 
     /// Войти на сервер с этого телефона.
-    func signIn(login: String, password: String, device: String, platform: String) async throws {
-        try await api.signIn(login: login, password: password, device: device, platform: platform)
+    func signIn(login: String, password: String, device: String, platform: String, code: String? = nil) async throws {
+        try await api.signIn(login: login, password: password, device: device, platform: platform, code: code)
     }
 
     /// Снова вошли: что ждало из-за закрытого входа — пробовать сразу.

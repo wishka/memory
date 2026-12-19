@@ -25,6 +25,13 @@ struct PostComposer: View {
     @State private var choosingPlace = false
     /// Фото, на котором сейчас отмечают друзей.
     @State private var tagging: Attachment?
+    /// Открытый черновик: опубликовали или сохранили — заменяется он, а не новый.
+    @State private var draftId: Int64?
+    @State private var draftsOpen = false
+    @State private var scheduling = false
+    /// «Продолжение следует»: запись станет частью этой серии (id 0 — новой).
+    @State private var seriesPick: SeriesRef?
+    @State private var choosingSeries = false
 
     private var canPublish: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !media.isEmpty || checkIn != nil || poll != nil
@@ -49,6 +56,13 @@ struct PostComposer: View {
                         .accessibilityLabel(t("Убрать чек-ин"))
                     }
                     .padding([.horizontal, .top], 12)
+                    // «Вместе с»: друзья подтвердят — и чек-ин засчитается им тоже
+                    CompanionsPicker(friends: model.state.friends, selected: Binding(
+                        get: { self.checkIn?.with ?? [] },
+                        set: { ids in self.checkIn?.with = ids }
+                    ))
+                    .padding([.horizontal, .top], 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 // Не «чистый лист»: сначала готовые сценарии — одно нажатие, и запись наполовину готова
                 if checkIn == nil && text.isEmpty && media.isEmpty && poll == nil {
@@ -137,15 +151,24 @@ struct PostComposer: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(t("Добавить место"))
-                    Text(hint).textStyle(.bodySmall, Palette.mist).lineLimit(1)
+                    // «⋯»: в черновики, опубликовать позже, открыть черновик
+                    draftMenu
+                    if let series = seriesPick {
+                        // Часть серии — видно сразу; нажатие — без серии
+                        Button { seriesPick = nil } label: {
+                            Text("✦ «\(series.title)» · " + tf("часть %s", series.part)).textStyle(.bodySmall, Palette.lilac).lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(t("Без серии"))
+                    } else {
+                        Text(hint).textStyle(.bodySmall, Palette.mist).lineLimit(1)
+                    }
                     Spacer()
                     GlowButton(title: t("Поделиться"), enabled: canPublish) {
-                        model.publish(text, media: media, checkIn: checkIn, poll: poll, place: place)
-                        text = ""
-                        media = []
-                        checkIn = nil
-                        poll = nil
-                        place = nil
+                        model.publish(text, media: media, checkIn: checkIn, poll: poll, place: place, series: seriesPick)
+                        // Опубликовали черновик — из черновиков он уходит
+                        if let draftId { model.deleteDraft(draftId) }
+                        clear()
                     }
                 }
                 .padding(.horizontal, 12)
@@ -166,6 +189,35 @@ struct PostComposer: View {
         .sheet(isPresented: $choosingCheckIn, onDismiss: { scenario = nil }) {
             CheckInPicker(model: model, start: scenario) { checkIn = $0 }
         }
+        .sheet(isPresented: $draftsOpen) {
+            DraftsSheet(drafts: model.state.drafts, onOpen: { d in
+                text = d.text
+                media = d.media
+                checkIn = d.checkIn
+                poll = d.poll
+                place = d.place
+                draftId = d.id
+                draftsOpen = false
+            }, onDelete: { d in
+                // Файлы черновика больше не нужны (если он не открыт сейчас в поле)
+                if d.id != draftId { d.media.forEach(deleteAttachmentFiles) }
+                model.deleteDraft(d.id)
+            }, onClose: { draftsOpen = false })
+        }
+        .sheet(isPresented: $choosingSeries) {
+            SeriesPickerSheet(mine: model.state.mySeries, onPick: { s in
+                seriesPick = s
+                choosingSeries = false
+            }, onClose: { choosingSeries = false })
+        }
+        .sheet(isPresented: $scheduling) {
+            ScheduleSheet(onPick: { at in
+                model.publish(text, media: media, checkIn: nil, poll: poll, place: place, publishAt: at)
+                if let draftId { model.deleteDraft(draftId) }
+                clear()
+                scheduling = false
+            }, onClose: { scheduling = false })
+        }
         .sheet(isPresented: $choosingPlace) {
             PlacePickerSheet(current: place, onDone: { place = $0; choosingPlace = false }, onDismiss: { choosingPlace = false })
         }
@@ -181,6 +233,47 @@ struct PostComposer: View {
                 tagging = nil
             }, onDismiss: { tagging = nil })
         }
+    }
+
+    private func clear() {
+        text = ""
+        media = []
+        checkIn = nil
+        poll = nil
+        place = nil
+        draftId = nil
+        seriesPick = nil
+    }
+
+    private var draftMenu: some View {
+        let drafts = model.state.drafts
+        return Menu {
+            if canPublish {
+                Button(t("В черновики")) {
+                    model.saveDraft(PostDraft(id: draftId ?? model.newDraftId(), text: text, media: media,
+                                              checkIn: checkIn, poll: poll, place: place))
+                    clear()
+                }
+                // Чек-ин — про «сейчас»: его не откладывают; часть серии — тоже сразу
+                if checkIn == nil && seriesPick == nil {
+                    Button(t("Опубликовать позже…")) { scheduling = true }
+                }
+            }
+            // «Продолжение следует»: часть своей серии или новая серия
+            Button(seriesPick == nil ? t("Продолжение следует…") : t("Без серии")) {
+                if seriesPick == nil { choosingSeries = true } else { seriesPick = nil }
+            }
+            Button(drafts.isEmpty ? t("Черновиков нет") : tf("Черновики · %s", drafts.count)) {
+                if !drafts.isEmpty { draftsOpen = true }
+            }
+            .disabled(drafts.isEmpty)
+        } label: {
+            Glyph(kind: .more, color: Palette.lilac, size: 20)
+                .frame(width: 40, height: 40)
+                .glass(Circle(), strong: !drafts.isEmpty)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(t("Черновик или позже"))
     }
 
     /// Стикеры и гифки — один выбор; из «GIF» он открывается сразу на гифках.
@@ -296,5 +389,104 @@ struct PlacePickerSheet: View {
             busy = false
             if let here { at = here } else { failed = true }
         }
+    }
+}
+
+/// Черновики: нажатие — открыть в поле записи, корзина — удалить.
+/// То же — DraftsDialog в PostComposer.kt.
+struct DraftsSheet: View {
+    let drafts: [PostDraft]
+    let onOpen: (PostDraft) -> Void
+    let onDelete: (PostDraft) -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(t("Черновики"))
+                .textStyle(.headline)
+                .accessibilityAddTraits(.isHeader)
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(drafts) { d in
+                        HStack(spacing: 8) {
+                            Button { onOpen(d) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(d.preview.isEmpty ? t("Пустой черновик") : d.preview)
+                                        .textStyle(.body)
+                                        .lineLimit(2)
+                                    Text(agoTitle(max(0, Int(Date().timeIntervalSince(d.savedAt) / 60))))
+                                        .textStyle(.bodySmall, Palette.mist)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Button { onDelete(d) } label: {
+                                Glyph(kind: .trash, color: Palette.mist, size: 18)
+                                    .frame(width: 40, height: 40)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(t("Удалить черновик"))
+                        }
+                        .padding(.vertical, 6)
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                GhostButton(title: t("Закрыть"), action: onClose)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.night.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Palette.night)
+        .presentationCornerRadius(28)
+    }
+}
+
+/// «Опубликовать позже…»: дата и время выхода — от «через пару минут» до 60 дней.
+struct ScheduleSheet: View {
+    let onPick: (Date) -> Void
+    let onClose: () -> Void
+    @State private var at = Date().addingTimeInterval(60 * 60)
+    @State private var error: String?
+
+    var body: some View {
+        let now = Date()
+        VStack(alignment: .leading, spacing: 12) {
+            Text(t("Опубликовать позже…"))
+                .textStyle(.headline)
+                .accessibilityAddTraits(.isHeader)
+            DatePicker("", selection: $at, in: now.addingTimeInterval(120)...now.addingTimeInterval(maxScheduleSeconds))
+                .datePickerStyle(.graphical)
+                .environment(\.locale, L10n.shared.locale)
+                .tint(Palette.lilac)
+            if let error {
+                Text(error).textStyle(.bodySmall, Palette.error)
+            }
+            HStack(spacing: 10) {
+                GhostButton(title: t("Отмена"), action: onClose)
+                Spacer()
+                GlowButton(title: t("Готово")) {
+                    let current = Date()
+                    if at <= current.addingTimeInterval(60) {
+                        error = t("Выберите время позже, чем сейчас")
+                    } else if at > current.addingTimeInterval(maxScheduleSeconds) {
+                        error = t("Отложить можно не больше чем на 60 дней")
+                    } else {
+                        onPick(at)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.night.ignoresSafeArea())
+        .presentationDetents([.large])
+        .presentationBackground(Palette.night)
+        .presentationCornerRadius(28)
     }
 }

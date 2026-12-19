@@ -49,6 +49,13 @@ class MemoryStore : Store {
         Unit
     }
 
+    private val twoFactors = HashMap<Int, String>()
+    override fun twoFactor(userId: Int): String = synchronized(lock) { twoFactors[userId].orEmpty() }
+    override fun setTwoFactor(userId: Int, json: String) = synchronized(lock) {
+        if (users.containsKey(userId)) twoFactors[userId] = json
+        Unit
+    }
+
     override fun saveDevice(row: DeviceRow) = synchronized(lock) { devices[row.id] = row }
     override fun device(id: String) = synchronized(lock) { devices[id] }
     override fun deviceByAccess(hash: String) = synchronized(lock) { devices.values.firstOrNull { it.accessHash == hash } }
@@ -67,6 +74,16 @@ class MemoryStore : Store {
     }
 
     override fun updatePostBody(id: Long, body: String) = synchronized(lock) { posts[id]?.let { posts[id] = it.copy(body = body) }; Unit }
+    override fun scheduledPosts(author: Int): List<PostRow> = synchronized(lock) {
+        posts.values.filter { it.kind == "scheduled" && it.author == author }.sortedWith(compareBy<PostRow> { it.created }.thenBy { it.id })
+    }
+    override fun duePosts(now: Long, limit: Int): List<PostRow> = synchronized(lock) {
+        posts.values.filter { it.kind == "scheduled" && it.created <= now }.sortedWith(compareBy<PostRow> { it.created }.thenBy { it.id }).take(limit)
+    }
+    override fun setPostSchedule(id: Long, kind: String, created: Long) = synchronized(lock) {
+        posts[id]?.let { posts[id] = it.copy(kind = kind, created = created) }
+        Unit
+    }
 
     /** Личная запись (не в сообществе и не PRISM). */
     private val PostRow.plain: Boolean get() = community == 0 && kind == "post"
@@ -259,6 +276,7 @@ class MemoryStore : Store {
 
     override fun deletePost(id: Long) = synchronized(lock) {
         posts.remove(id)
+        seriesFollows.removeAll { it.first == id }
         likes.removeAll { it.first == id }
         val gone = commentRows.values.filter { it.postId == id }.map { it.id }.toSet()
         commentRows.keys.removeAll(gone)
@@ -270,6 +288,7 @@ class MemoryStore : Store {
 
     override fun deleteUser(id: Int) = synchronized(lock) {
         users.remove(id)
+        twoFactors.remove(id)
         communityRows.values.filter { it.owner == id }.map { it.id }.forEach(::deleteCommunity)
         communityMembers.keys.removeAll { it.second == id }
         highlightRows.remove(id)
@@ -306,6 +325,8 @@ class MemoryStore : Store {
         uploads.values.removeAll { it.owner == id }
         blocks.removeAll { it.first == id || it.second == id }
         idem.keys.removeAll { it.first == id }
+        seriesFollows.removeAll { it.second == id || !posts.containsKey(it.first) }
+        capsuleRows.values.removeAll { it.author == id || it.recipient == id }
         Unit
     }
 
@@ -360,6 +381,42 @@ class MemoryStore : Store {
     override fun upload(id: String) = synchronized(lock) { uploads[id] }
     override fun setUploadOffset(id: String, offset: Long) = synchronized(lock) { uploads[id]?.let { uploads[id] = it.copy(offset = offset) }; Unit }
     override fun deleteUpload(id: String) = synchronized(lock) { uploads.remove(id); Unit }
+
+    private val seriesFollows = HashSet<Pair<Long, Int>>()
+    private val capsuleRows = LinkedHashMap<Long, CapsuleRow>()
+    private var capsuleSeq = 1L
+
+    override fun setSeriesFollow(series: Long, userId: Int, on: Boolean) = synchronized(lock) {
+        if (on && posts.containsKey(series) && users.containsKey(userId)) seriesFollows += series to userId
+        if (!on) seriesFollows -= series to userId
+        Unit
+    }
+
+    override fun seriesFollowers(series: Long) = synchronized(lock) { seriesFollows.filter { it.first == series }.map { it.second } }
+
+    override fun followedSeries(userId: Int, series: Collection<Long>) = synchronized(lock) {
+        series.filter { (it to userId) in seriesFollows }.toSet()
+    }
+
+    override fun createCapsule(author: Int, recipient: Int, created: Long, body: String) = synchronized(lock) {
+        val row = CapsuleRow(capsuleSeq++, author, recipient, created, body)
+        capsuleRows[row.id] = row
+        row
+    }
+
+    override fun capsule(id: Long) = synchronized(lock) { capsuleRows[id] }
+
+    override fun capsulesOf(userId: Int) = synchronized(lock) {
+        capsuleRows.values.filter { it.author == userId || it.recipient == userId }.sortedByDescending { it.id }
+    }
+
+    override fun sealedBetween(a: Int, b: Int) = synchronized(lock) {
+        capsuleRows.values.filter { it.opened == 0L && ((it.author == a && it.recipient == b) || (it.author == b && it.recipient == a)) }
+    }
+
+    override fun openCapsule(id: Long, at: Long) = synchronized(lock) { capsuleRows[id]?.let { capsuleRows[id] = it.copy(opened = at) }; Unit }
+
+    override fun deleteCapsule(id: Long) = synchronized(lock) { capsuleRows.remove(id); Unit }
 
     override fun idem(userId: Int, key: String) = synchronized(lock) { idem[userId to key] }
     override fun saveIdem(userId: Int, key: String, row: IdemRow, now: Long) = synchronized(lock) { idem[userId to key] = row }

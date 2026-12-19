@@ -62,6 +62,20 @@ class Core(
         private val LOGIN = Regex("^[a-z0-9._]{3,32}$")
         const val STORY_TTL = 24 * 60 * 60_000L
         const val MAX_COMMENT = 1000
+        /** «Вместе с» в чек-ине: сколько друзей можно отметить. */
+        const val MAX_WITH = 5
+        /** Длина резервного кода двухфакторного входа без дефиса: «abcd-efgh». */
+        const val RECOVERY_LEN = 8
+        /** Название серии («Продолжение следует»). */
+        const val MAX_SERIES_TITLE = 60
+        /** Сколько частей серии смотреть, считая номер следующей. */
+        const val SERIES_SCAN = 500
+        /** Текст капсулы встречи. */
+        const val MAX_CAPSULE = 2_000
+        /** Запечатанных капсул одному человеку — не больше. */
+        const val MAX_SEALED = 10
+        /** Отложить запись можно не дальше, чем на 60 дней вперёд. */
+        const val MAX_SCHEDULE = 60L * 24 * 60 * 60_000
         /** Сколько звонит входящий, пока не станет пропущенным. */
         const val RING_MS = 45_000L
         /** Эфир дольше — считается закончившимся (ведущий пропал). */
@@ -109,10 +123,11 @@ class Core(
         return store.deviceByAccess(Crypto.sha256(t))?.takeIf { it.accessUntil > clock() }
     }
 
-    private fun issue(user: UserRow, deviceId: String, name: String, platform: String): JSONObject {
+    /** pushToken — у обновления тот же телефон: без него пуши пропадали бы каждые 15 минут. */
+    private fun issue(user: UserRow, deviceId: String, name: String, platform: String, pushToken: String = ""): JSONObject {
         val access = Crypto.randomToken()
         val refresh = Crypto.randomToken()
-        store.saveDevice(DeviceRow(deviceId, user.id, name.take(60).ifEmpty { "Телефон" }, platform.take(20), clock(), Crypto.sha256(refresh), Crypto.sha256(access), clock() + ACCESS_TTL))
+        store.saveDevice(DeviceRow(deviceId, user.id, name.take(60).ifEmpty { "Телефон" }, platform.take(20), clock(), Crypto.sha256(refresh), Crypto.sha256(access), clock() + ACCESS_TTL, pushToken))
         return JSONObject().put("access", access).put("refresh", refresh).put("expiresIn", ACCESS_TTL / 1000)
             .put("deviceId", deviceId).put("user", userJson(user))
     }
@@ -125,7 +140,10 @@ class Core(
     }
 
     private fun failed(login: String) {
-        val (n, since) = failures[login] ?: (0 to clock())
+        val now = clock()
+        // Перебор случайных логинов не должен раздувать память: старые записи — вон
+        if (failures.size > 10_000) failures.entries.removeIf { now - it.value.second > 15 * 60_000 }
+        val (n, since) = failures[login] ?: (0 to now)
         failures[login] = (n + 1) to since
     }
 
@@ -157,15 +175,26 @@ class Core(
                     failed(login)
                     return error(401, "Неверный логин или пароль")
                 }
-                failures.remove(login)
                 if (user.banned) return error(403, "Аккаунт заблокирован модератором")
+                // Двухфакторный вход: пароль верный — нужен ещё код из приложения-аутентификатора
+                // (или резервный). Без кода — 401 с twoFactor: true, телефон спросит код.
+                val tf = twoFactorOf(user.id)
+                if (tf.enabled) {
+                    val code = body.optString("code").trim()
+                    if (code.isEmpty()) return json(JSONObject().put("error", "Нужен код из приложения-аутентификатора").put("twoFactor", true), 401)
+                    if (!passSecondFactor(user.id, tf, code)) {
+                        failed(login)
+                        return json(JSONObject().put("error", "Код не подходит").put("twoFactor", true), 401)
+                    }
+                }
+                failures.remove(login)
                 json(issue(user, "d" + Crypto.randomToken(9), devName, platform))
             }
             "/v1/auth/refresh" -> {
                 val d = store.deviceByRefresh(Crypto.sha256(body.optString("refresh"))) ?: return error(401, "Сессия закрыта")
                 val user = store.user(d.userId)?.takeIf { !it.banned } ?: return error(401, "Нет такого человека")
                 // Новый токен обновления, старый больше не действует
-                json(issue(user, d.id, d.name, d.platform))
+                json(issue(user, d.id, d.name, d.platform, d.pushToken))
             }
             "/v1/auth/logout" -> {
                 deviceByAccess(r)?.let { store.deleteDevice(it.id) }
@@ -256,6 +285,9 @@ class Core(
                 empty()
             }
             path == "/v1/me" -> me(r, me)
+            path.startsWith("/v1/me/2fa") -> twoFactor(me, r)
+            path == "/v1/me/scheduled" && r.method == "GET" ->
+                json(JSONObject().put("items", JSONArray(store.scheduledPosts(me).map { postJson(it, false, me) })))
             path == "/v1/me/key" && r.method == "PUT" -> {
                 val key = bodyJson(r)?.optString("publicKey").orEmpty()
                 if (key.length !in 40..200) return error(400, "Ключ")
@@ -394,6 +426,15 @@ class Core(
                 val post = p[2].toLongOrNull()?.let(store::post) ?: return error(404, "Нет такой записи")
                 if (post.author != me) return error(403, "Не ваша запись")
                 val body = bodyJson(r) ?: return error(400, "Нужен JSON")
+                // Отложенная: новое время или «опубликовать сейчас» (publishAt в прошлом или 0)
+                if (body.has("publishAt") && post.kind == "scheduled") {
+                    val at = body.optLong("publishAt", 0)
+                    when {
+                        at <= clock() -> publish(post.copy(created = clock()))
+                        at > clock() + MAX_SCHEDULE -> return error(422, "Отложить можно не больше чем на 60 дней")
+                        else -> store.setPostSchedule(post.id, "scheduled", at)
+                    }
+                }
                 if (body.has("commentsOff")) store.setCommentsOff(post.id, body.optBoolean("commentsOff"))
                 if (body.has("text")) {
                     val text = body.optString("text")
@@ -472,6 +513,22 @@ class Core(
                 if (!canSee(me, owner)) return error(403, "Закрытый профиль")
                 highlightsOf(me, owner)
             }
+            // Чек-ин со свидетелем: docs/API.md → «Вместе с»
+            path == "/v1/me/witness" && r.method == "GET" -> witnessRequests(me)
+            path == "/v1/me/series" && r.method == "GET" -> json(JSONObject().put("items", JSONArray(mySeries(me))))
+            p.size == 3 && p[1] == "series" && r.method == "GET" -> seriesPage(me, p[2].toLongOrNull())
+            p.size == 4 && p[1] == "series" && p[3] == "follow" -> followSeries(me, p[2].toLongOrNull(), r.method)
+            path == "/v1/capsules" && r.method == "GET" ->
+                json(JSONObject().put("items", JSONArray(store.capsulesOf(me).map { capsuleJson(it, me) })))
+            path == "/v1/capsules" && r.method == "POST" -> idempotent(me, r) { createCapsule(me, r) }
+            p.size == 3 && p[1] == "capsules" && r.method == "DELETE" -> {
+                val c = p[2].toLongOrNull()?.let(store::capsule) ?: return error(404, "Нет такой капсулы")
+                // Автор — в любой момент; получатель — только открытую (запечатанную ему не видно)
+                if (c.author != me && !(c.recipient == me && c.opened > 0)) return error(403, "Не ваша капсула")
+                store.deleteCapsule(c.id)
+                empty()
+            }
+            p.size == 4 && p[1] == "posts" && p[3] == "witness" -> witness(me, p[2].toLongOrNull(), r.method)
             p.size == 4 && p[1] == "posts" && p[3] == "like" -> {
                 val id = p[2].toLongOrNull() ?: return error(404, "Нет")
                 val post = store.post(id) ?: return error(404, "Нет такой записи")
@@ -570,6 +627,152 @@ class Core(
         }
     }
 
+    // ── Отложенные записи ────────────────────────────────────────────
+
+    /**
+     * Выпустить всё, чему пора (зовёт таймер в Main.kt раз в 15 секунд).
+     * Ответ — номера вышедших записей.
+     */
+    fun publishDue(): List<Long> = store.duePosts(clock(), 100).map { publish(it); it.id }
+
+    /** Запись выходит: видна всем, кому видна автор; время — момент выхода. */
+    private fun publish(row: PostRow) {
+        store.setPostSchedule(row.id, "post", row.created)
+        // Отмеченным «вместе с» — пуш только теперь, когда запись видна
+        val o = runCatching { JSONObject(row.body) }.getOrNull()
+        val c = o?.optJSONObject("checkIn")
+        ids(c?.optJSONArray("with")).forEach { id ->
+            notify(id, row.author, mapOf("type" to "witness", "postId" to row.id.toString(), "body" to "${c?.optString("emoji").orEmpty()} ${c?.optString("title").orEmpty()}".trim().take(120)))
+        }
+        // Ждущим серию — новая часть вышла (запись уже не «отложенная»)
+        notifySeries(row.copy(kind = "post"))
+        // Автору — на все телефоны: запись вышла
+        event(row.author, JSONObject().put("type", "published").put("post", row.id))
+        notify(row.author, row.author, mapOf("type" to "published", "postId" to row.id.toString(), "body" to o?.optString("text").orEmpty().take(120)))
+    }
+
+    // ── Двухфакторный вход (docs/API.md → «Двухфакторный вход») ──────
+
+    /**
+     * Настройки второго фактора: secret — секрет TOTP (base32), pending —
+     * выданный, но ещё не подтверждённый кодом; lastStep — шаг последнего
+     * принятого кода (тот же код второй раз не пройдёт); recovery — SHA-256
+     * одноразовых резервных кодов.
+     */
+    private data class TwoFactor(
+        val enabled: Boolean = false,
+        val secret: String = "",
+        val pending: String = "",
+        val lastStep: Long = 0,
+        val recovery: List<String> = emptyList(),
+    ) {
+        fun json(): String = JSONObject().put("enabled", enabled).put("secret", secret).put("pending", pending)
+            .put("lastStep", lastStep).put("recovery", JSONArray(recovery)).toString()
+    }
+
+    private fun twoFactorOf(userId: Int): TwoFactor {
+        val o = runCatching { JSONObject(store.twoFactor(userId)) }.getOrNull() ?: return TwoFactor()
+        val rec = o.optJSONArray("recovery")
+        return TwoFactor(
+            o.optBoolean("enabled"), o.optString("secret"), o.optString("pending"), o.optLong("lastStep"),
+            if (rec == null) emptyList() else (0 until rec.length()).map { rec.optString(it) },
+        )
+    }
+
+    /** «abcd-efgh», «ABCD EFGH» — один и тот же резервный код. */
+    private fun recoveryKey(code: String) = Crypto.sha256(code.lowercase().filter { it.isLetterOrDigit() })
+
+    /**
+     * Код при входе или выключении: из приложения-аутентификатора или
+     * резервный (тогда он сгорает). Принятый код запоминается.
+     */
+    private fun passSecondFactor(userId: Int, tf: TwoFactor, code: String): Boolean {
+        val step = Crypto.totpStep(code, tf.secret, clock(), tf.lastStep)
+        if (step != null) {
+            store.setTwoFactor(userId, tf.copy(lastStep = step).json())
+            return true
+        }
+        val key = recoveryKey(code)
+        if (code.count { it.isLetterOrDigit() } == RECOVERY_LEN && key in tf.recovery) {
+            store.setTwoFactor(userId, tf.copy(recovery = tf.recovery - key).json())
+            return true
+        }
+        return false
+    }
+
+    /** Десять новых резервных кодов: «abcd-efgh». Хранятся только хеши. */
+    private fun newRecoveryCodes(): List<String> = List(10) {
+        Crypto.base32(Crypto.randomBytes(5)).lowercase().take(RECOVERY_LEN).chunked(4).joinToString("-")
+    }
+
+    private fun twoFactor(me: Int, r: Req): Resp {
+        val u = store.user(me) ?: return error(404, "Нет")
+        val tf = twoFactorOf(me)
+        val body = if (r.method == "GET") JSONObject() else bodyJson(r) ?: return error(400, "Нужен JSON")
+        fun passwordOk(): Resp? {
+            if (tooManyFailures("pw:$me")) return json(JSONObject().put("error", "Слишком много попыток"), 429, mapOf("Retry-After" to "900"))
+            if (!Crypto.checkPassword(body.optString("password"), u.salt, u.passHash)) {
+                failed("pw:$me")
+                return error(403, "Пароль не подходит")
+            }
+            return null
+        }
+        fun codeOk(): Resp? {
+            if (tooManyFailures("2fa:$me")) return json(JSONObject().put("error", "Слишком много попыток"), 429, mapOf("Retry-After" to "900"))
+            if (!passSecondFactor(me, twoFactorOf(me), body.optString("code"))) {
+                failed("2fa:$me")
+                return error(403, "Код не подходит")
+            }
+            failures.remove("2fa:$me")
+            return null
+        }
+        return when (r.path to r.method) {
+            "/v1/me/2fa" to "GET" -> json(JSONObject().put("enabled", tf.enabled).put("recoveryLeft", tf.recovery.size))
+            // 1. Новый секрет — после пароля; включится, только когда придёт верный код
+            "/v1/me/2fa/setup" to "POST" -> {
+                if (tf.enabled) return error(409, "Двухфакторный вход уже включён")
+                passwordOk()?.let { return it }
+                val secret = Crypto.newTotpSecret()
+                store.setTwoFactor(me, tf.copy(pending = secret).json())
+                val uri = "otpauth://totp/Memory:${u.login}?secret=$secret&issuer=Memory&algorithm=SHA1&digits=6&period=30"
+                json(JSONObject().put("secret", secret).put("uri", uri))
+            }
+            // 2. Код из приложения-аутентификатора — включаем и выдаём резервные коды (один раз)
+            "/v1/me/2fa/enable" to "POST" -> {
+                if (tf.enabled) return error(409, "Двухфакторный вход уже включён")
+                if (tf.pending.isEmpty()) return error(409, "Сначала получите секрет: POST /v1/me/2fa/setup")
+                if (tooManyFailures("2fa:$me")) return json(JSONObject().put("error", "Слишком много попыток"), 429, mapOf("Retry-After" to "900"))
+                val step = Crypto.totpStep(body.optString("code"), tf.pending, clock(), 0)
+                if (step == null) {
+                    failed("2fa:$me")
+                    return error(403, "Код не подходит — проверьте время на телефоне")
+                }
+                failures.remove("2fa:$me")
+                val codes = newRecoveryCodes()
+                store.setTwoFactor(me, TwoFactor(true, tf.pending, "", step, codes.map(::recoveryKey)).json())
+                json(JSONObject().put("enabled", true).put("recovery", JSONArray(codes)))
+            }
+            // Выключить — пароль и код (или резервный)
+            "/v1/me/2fa/disable" to "POST" -> {
+                if (!tf.enabled) return empty()
+                passwordOk()?.let { return it }
+                codeOk()?.let { return it }
+                store.setTwoFactor(me, TwoFactor().json())
+                empty()
+            }
+            // Новые резервные коды взамен старых — пароль и код
+            "/v1/me/2fa/recovery" to "POST" -> {
+                if (!tf.enabled) return error(409, "Двухфакторный вход выключен")
+                passwordOk()?.let { return it }
+                codeOk()?.let { return it }
+                val codes = newRecoveryCodes()
+                store.setTwoFactor(me, twoFactorOf(me).copy(recovery = codes.map(::recoveryKey)).json())
+                json(JSONObject().put("recovery", JSONArray(codes)))
+            }
+            else -> error(404, "Нет такого адреса")
+        }
+    }
+
     // ── Записи ───────────────────────────────────────────────────────
 
     private fun encodeCursor(at: Long, id: Long): String = Base64.getUrlEncoder().withoutPadding().encodeToString("$at:$id".toByteArray())
@@ -589,6 +792,17 @@ class Core(
             .put("likes", row.likes).put("liked", liked).put("commentsOff", row.commentsOff)
             .put("comments", comments).put("commentList", JSONArray(last.map { commentJson(it, it.id in likedComments) })).put("outboxKey", "")
         authorInfo(row.author)?.let { o.put("authorInfo", it) }
+        // Отложенная: когда выйдет (видит только автор)
+        if (row.kind == "scheduled") o.put("publishAt", row.created)
+        // Серия: ждёт ли читатель продолжения
+        o.optJSONObject("series")?.let { s ->
+            val id = s.optLong("id")
+            s.put("following", id > 0 && store.followedSeries(viewer, listOf(id)).isNotEmpty())
+        }
+        // Имена отмеченных «вместе с» — телефону, который их ещё не знает
+        o.optJSONObject("checkIn")?.optJSONArray("with")?.let { w ->
+            o.put("withInfo", JSONArray(ids(w).mapNotNull(::authorInfo)))
+        }
         return o
     }
 
@@ -647,13 +861,234 @@ class Core(
         val body = bodyJson(r) ?: return error(400, "Нужен JSON")
         if (body.optString("text").length > MAX_TEXT) return error(400, "Текст длиннее $MAX_TEXT знаков")
         val media = cleanMedia(me, body.optJSONArray("media"), 10) ?: return error(422, "Загрузка не закончена")
-        listOf("id", "author", "authorInfo", "likes", "liked", "comments", "commentList", "createdAt", "outboxKey", "commentsOff", "minutesAgo").forEach(body::remove)
+        listOf("id", "author", "authorInfo", "withInfo", "likes", "liked", "comments", "commentList", "createdAt", "outboxKey", "commentsOff", "minutesAgo").forEach(body::remove)
         body.put("media", media)
         if (!body.has("text")) body.put("text", "")
         body.remove("editedAt")
         body.remove("community")
-        val row = store.createPost(me, clock(), body.toString(), community = community?.id ?: 0)
+        // Отложенная запись: выйдет в publishAt (вид «scheduled», до тех пор её видит только автор).
+        // Только в своей ленте и без чек-ина — чек-ин значит «сейчас»
+        val publishAt = body.optLong("publishAt", 0)
+        body.remove("publishAt")
+        val scheduled = publishAt > clock()
+        if (scheduled) {
+            if (community != null) return error(422, "В группе отложить нельзя")
+            if (body.optJSONObject("checkIn") != null) return error(422, "Чек-ин отложить нельзя — он про «сейчас»")
+            if (publishAt > clock() + MAX_SCHEDULE) return error(422, "Отложить можно не больше чем на 60 дней")
+        }
+        // «Продолжение следует»: { id } — следующая часть своей серии, { title } — новая серия
+        val series = if (community == null) seriesPart(me, body.optJSONObject("series")) else null
+        body.remove("series")
+        series?.let { body.put("series", it) }
+        // «Вместе с»: только друзья, и только в своей ленте; подтверждения ставят сами свидетели
+        val companions = body.optJSONObject("checkIn")?.let { c ->
+            val ok = if (community == null) cleanCompanions(me, c.optJSONArray("with")) else emptyList()
+            c.put("with", JSONArray(ok)).put("witnessed", JSONArray())
+            ok
+        }.orEmpty()
+        var row = if (scheduled) store.createPost(me, publishAt, body.toString(), kind = "scheduled")
+        else store.createPost(me, clock(), body.toString(), community = community?.id ?: 0)
+        // Новая серия: её номер — номер первой части
+        if (series != null && !series.has("id")) {
+            series.put("id", row.id)
+            store.updatePostBody(row.id, body.toString())
+            row = store.post(row.id) ?: row
+        }
+        if (!scheduled) notifySeries(row)
+        val c = body.optJSONObject("checkIn")
+        for (id in companions.takeIf { !scheduled }.orEmpty()) {
+            notify(id, me, mapOf("type" to "witness", "postId" to row.id.toString(), "body" to "${c?.optString("emoji").orEmpty()} ${c?.optString("title").orEmpty()}".trim().take(120)))
+        }
         return json(postJson(row, false, me), 201)
+    }
+
+    /**
+     * Кого можно отметить «вместе с»: друг (подписка в любую сторону принята),
+     * не заблокирован, не забанен и видит записи автора — иначе не сможет подтвердить.
+     */
+    private fun cleanCompanions(me: Int, asked: JSONArray?): List<Int> {
+        if (asked == null) return emptyList()
+        return (0 until asked.length()).map { asked.optInt(it) }.filter { it > 0 && it != me }.distinct()
+            .filter { id ->
+                val u = store.user(id)
+                u != null && !u.banned && !store.blockedEither(me, id) && canSee(id, me) &&
+                    (store.follow(me, id)?.accepted == true || store.follow(id, me)?.accepted == true)
+            }.take(MAX_WITH)
+    }
+
+    private fun ids(a: JSONArray?): List<Int> = if (a == null) emptyList() else (0 until a.length()).map { a.optInt(it) }.filter { it > 0 }
+
+    /**
+     * Подтвердить (POST) или снять (DELETE) себя в чужом чек-ине. Подтвердить
+     * может только отмеченный; снять — и отмеченный («не со мной»), и уже
+     * подтвердивший. Ответ — запись целиком.
+     */
+    private fun witness(me: Int, id: Long?, method: String): Resp {
+        val post = id?.let(store::post) ?: return error(404, "Нет такой записи")
+        if (!canSeePost(me, post)) return error(403, "Закрытый профиль")
+        val o = runCatching { JSONObject(post.body) }.getOrDefault(JSONObject())
+        val c = o.optJSONObject("checkIn") ?: return error(404, "В записи нет чек-ина")
+        val with = ids(c.optJSONArray("with"))
+        val witnessed = ids(c.optJSONArray("witnessed"))
+        if (me !in with) return error(403, "Вас не отмечали")
+        when (method) {
+            "POST" -> if (me !in witnessed) {
+                c.put("witnessed", JSONArray(witnessed + me))
+                store.updatePostBody(post.id, o.toString())
+                notify(post.author, me, mapOf("type" to "witnessed", "postId" to post.id.toString()))
+                // Встреча подтверждена — капсулы между вами открываются
+                openCapsules(post.author, me)
+            }
+            "DELETE" -> {
+                c.put("with", JSONArray(with - me)).put("witnessed", JSONArray(witnessed - me))
+                store.updatePostBody(post.id, o.toString())
+            }
+            else -> return error(405, "POST или DELETE")
+        }
+        val row = store.post(post.id) ?: return error(404, "Нет такой записи")
+        return json(postJson(row, store.likedBy(me, listOf(row.id)).isNotEmpty(), me, store.commentCounts(listOf(row.id))[row.id] ?: 0))
+    }
+
+    // ── «Продолжение следует» ───────────────────────────────────────
+
+    private fun seriesOf(row: PostRow): JSONObject? = runCatching { JSONObject(row.body).optJSONObject("series") }.getOrNull()
+
+    /** Части серии (свои записи автора, и отложенные — чтобы номера не повторялись). */
+    private fun seriesParts(author: Int, id: Long): List<PostRow> =
+        (store.posts(author, null, null, SERIES_SCAN) + store.scheduledPosts(author))
+            .filter { seriesOf(it)?.optLong("id") == id }
+            .sortedBy { seriesOf(it)?.optInt("part") ?: 0 }
+
+    /**
+     * Номер и название части: { id } — продолжение своей серии (номер —
+     * следующий), { title } — новая серия (часть 1; номер серии — номер
+     * записи). Чужая или незнакомая серия с названием — новая; без названия — без серии.
+     */
+    private fun seriesPart(me: Int, asked: JSONObject?): JSONObject? {
+        if (asked == null) return null
+        val id = asked.optLong("id", 0)
+        val head = if (id > 0) store.post(id)?.takeIf { it.author == me && it.community == 0 } else null
+        val headSeries = head?.let(::seriesOf)?.takeIf { it.optLong("id") == id }
+        if (headSeries != null) {
+            val last = seriesParts(me, id).maxOfOrNull { seriesOf(it)?.optInt("part") ?: 0 } ?: 1
+            return JSONObject().put("id", id).put("title", headSeries.optString("title")).put("part", last + 1)
+        }
+        val title = asked.optString("title").trim().take(MAX_SERIES_TITLE)
+        if (title.isEmpty()) return null
+        return JSONObject().put("title", title).put("part", 1)
+    }
+
+    /** Мои серии: номер, название, сколько частей — для «Продолжение следует…». */
+    private fun mySeries(me: Int): List<JSONObject> =
+        (store.posts(me, null, null, SERIES_SCAN) + store.scheduledPosts(me))
+            .mapNotNull(::seriesOf)
+            .groupBy { it.optLong("id") }
+            .filterKeys { it > 0 }
+            .map { (id, parts) ->
+                val first = parts.minByOrNull { it.optInt("part") } ?: parts.first()
+                JSONObject().put("id", id).put("title", first.optString("title")).put("parts", parts.maxOf { it.optInt("part") })
+            }
+            .sortedByDescending { it.optLong("id") }
+
+    /** Серия целиком: название, ждёте ли, части по порядку (только те, что видны). */
+    private fun seriesPage(me: Int, id: Long?): Resp {
+        val head = id?.let(store::post) ?: return error(404, "Нет такой серии")
+        if (seriesOf(head)?.optLong("id") != head.id) return error(404, "Нет такой серии")
+        if (!canSeePost(me, head)) return error(403, "Закрытый профиль")
+        val parts = seriesParts(head.author, head.id).filter { canSeePost(me, it) }
+        val liked = store.likedBy(me, parts.map { it.id })
+        val counts = store.commentCounts(parts.map { it.id })
+        return json(
+            JSONObject().put("id", head.id).put("title", seriesOf(head)?.optString("title").orEmpty())
+                .put("author", head.author)
+                .put("following", store.followedSeries(me, listOf(head.id)).isNotEmpty())
+                .put("followers", store.seriesFollowers(head.id).size)
+                .put("items", JSONArray(parts.map { postJson(it, it.id in liked, me, counts[it.id] ?: 0) })),
+        )
+    }
+
+    /** «Ждать продолжения» (PUT) или перестать (DELETE). */
+    private fun followSeries(me: Int, id: Long?, method: String): Resp {
+        val head = id?.let(store::post) ?: return error(404, "Нет такой серии")
+        if (seriesOf(head)?.optLong("id") != head.id) return error(404, "Нет такой серии")
+        if (!canSeePost(me, head)) return error(403, "Закрытый профиль")
+        if (head.author == me) return error(422, "Это ваша серия")
+        when (method) {
+            "PUT" -> store.setSeriesFollow(head.id, me, true)
+            "DELETE" -> store.setSeriesFollow(head.id, me, false)
+            else -> return error(405, "PUT или DELETE")
+        }
+        return json(JSONObject().put("following", method == "PUT").put("followers", store.seriesFollowers(head.id).size))
+    }
+
+    /** Вышла часть 2 и дальше — пуш тем, кто ждёт (и кому она видна). */
+    private fun notifySeries(row: PostRow) {
+        if (row.kind != "post" || row.community != 0) return
+        val s = seriesOf(row) ?: return
+        val part = s.optInt("part")
+        if (part < 2) return
+        val body = "$part · ${s.optString("title")}".take(120)
+        store.seriesFollowers(s.optLong("id")).filter { it != row.author && canSeePost(it, row) }.forEach { id ->
+            event(id, JSONObject().put("type", "series").put("post", row.id).put("series", s.optLong("id")).put("part", part))
+            notify(id, row.author, mapOf("type" to "series", "postId" to row.id.toString(), "body" to body))
+        }
+    }
+
+    // ── «Капсулы встречи» ────────────────────────────────────────────
+
+    /**
+     * Капсула: получателю, пока запечатана, — только от кого и когда; текст —
+     * после встречи. Автор свой текст видит всегда.
+     */
+    private fun capsuleJson(c: CapsuleRow, viewer: Int): JSONObject {
+        val o = JSONObject().put("id", c.id).put("from", c.author).put("to", c.recipient)
+            .put("createdAt", c.created).put("openedAt", c.opened)
+        if (c.author == viewer || c.opened > 0) {
+            val body = runCatching { JSONObject(c.body) }.getOrDefault(JSONObject())
+            o.put("text", body.optString("text"))
+        }
+        authorInfo(if (c.author == viewer) c.recipient else c.author)?.let { o.put("peerInfo", it) }
+        return o
+    }
+
+    /** Запечатать послание другу до следующей встречи (подтверждённого «были вместе»). */
+    private fun createCapsule(me: Int, r: Req): Resp {
+        val body = bodyJson(r) ?: return error(400, "Нужен JSON")
+        val to = body.optInt("to")
+        val text = body.optString("text").trim()
+        if (text.isEmpty() || text.length > MAX_CAPSULE) return error(400, "Текст — от 1 до $MAX_CAPSULE знаков")
+        if (cleanCompanions(me, JSONArray().put(to)).isEmpty()) return error(403, "Капсулу можно оставить только другу")
+        if (store.sealedBetween(me, to).count { it.author == me } >= MAX_SEALED) return error(422, "Не больше $MAX_SEALED запечатанных капсул одному человеку")
+        val row = store.createCapsule(me, to, clock(), JSONObject().put("text", text).toString())
+        // Получателю — что его ждёт капсула (без текста)
+        event(to, JSONObject().put("type", "capsule").put("capsule", row.id).put("from", me))
+        notify(to, me, mapOf("type" to "capsule_sealed", "capsuleId" to row.id.toString()))
+        return json(capsuleJson(row, me), 201)
+    }
+
+    /** Встреча подтверждена: открыть запечатанные капсулы между двумя людьми, сказать обоим. */
+    private fun openCapsules(a: Int, b: Int) {
+        val sealed = store.sealedBetween(a, b)
+        if (sealed.isEmpty()) return
+        val now = clock()
+        sealed.forEach { store.openCapsule(it.id, now) }
+        for ((who, peer) in listOf(a to b, b to a)) {
+            event(who, JSONObject().put("type", "capsule").put("opened", sealed.size).put("peer", peer))
+            notify(who, peer, mapOf("type" to "capsule_open", "count" to sealed.size.toString()))
+        }
+    }
+
+    /** Ждут подтверждения: чек-ины друзей за последние 200 записей, где вы отмечены, но ещё не подтвердили. */
+    private fun witnessRequests(me: Int): Resp {
+        val authors = (store.following(me) + store.followers(me)).distinct() - me
+        val rows = if (authors.isEmpty()) emptyList() else store.postsBy(authors, null, null, 200)
+        val waiting = rows.filter { row ->
+            val c = runCatching { JSONObject(row.body).optJSONObject("checkIn") }.getOrNull() ?: return@filter false
+            me in ids(c.optJSONArray("with")) && me !in ids(c.optJSONArray("witnessed")) && canSeePost(me, row)
+        }
+        val counts = store.commentCounts(waiting.map { it.id })
+        val liked = store.likedBy(me, waiting.map { it.id })
+        return json(JSONObject().put("items", JSONArray(waiting.map { postJson(it, it.id in liked, me, counts[it.id] ?: 0) })))
     }
 
     /**
@@ -661,6 +1096,8 @@ class Core(
      * кроме заблокированных и при бане автора (сообщества открытые).
      */
     private fun canSeePost(viewer: Int, post: PostRow): Boolean {
+        // Отложенная запись до выхода — только автору
+        if (post.kind == "scheduled") return viewer == post.author
         if (post.community == 0) return canSee(viewer, post.author)
         if (post.author == viewer) return true
         val c = store.community(post.community) ?: return false
@@ -1132,7 +1569,12 @@ class Core(
         val body = bodyJson(r) ?: return error(400, "Нужен JSON")
         val text = body.optString("text").trim()
         if (text.length > MAX_COMMENT) return error(400, "Комментарий длиннее $MAX_COMMENT знаков")
-        val sticker = body.optJSONObject("sticker")
+        // Стикер-загрузка — только своя и целиком: иначе при удалении комментария
+        // модератором (purgeMedia) стёрся бы чужой файл
+        val sticker = body.optJSONObject("sticker")?.let { s ->
+            val m = cleanMedia(me, JSONArray().put(s), 1) ?: return error(422, "Загрузка не закончена")
+            m.optJSONObject(0)
+        }
         if (text.isEmpty() && sticker == null) return error(400, "Пустой комментарий")
         val clean = JSONObject().put("text", text).put("replyTo", body.optString("replyTo").take(60))
         if (sticker != null) clean.put("sticker", sticker)
@@ -1654,7 +2096,10 @@ class Core(
             // Скачать может любой вошедший: так фото записи видят все, кому она видна;
             // файлы секретных переписок здесь — шифротекст
             if (up.offset != up.length) return error(409, "Загрузка не закончена")
-            return Resp(200, mapOf("Cache-Control" to "private, max-age=31536000, immutable"), file = fileOf(id), contentType = metaType(up.meta) ?: "application/octet-stream")
+            // Тип файла называет сам загрузивший: браузер не должен исполнять его как страницу
+            // того же адреса, что и /admin (text/html, SVG со скриптом)
+            val safe = mapOf("X-Content-Type-Options" to "nosniff", "Content-Security-Policy" to "sandbox; default-src 'none'")
+            return Resp(200, safe + ("Cache-Control" to "private, max-age=31536000, immutable"), file = fileOf(id), contentType = metaType(up.meta) ?: "application/octet-stream")
         }
         if (up.owner != me) return error(403, "Не ваша загрузка")
         return when (r.method) {

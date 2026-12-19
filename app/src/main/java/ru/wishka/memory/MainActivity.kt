@@ -266,6 +266,8 @@ fun AppRoot(vm: AppViewModel = viewModel(), authVm: AuthViewModel = viewModel())
             device.setLastAccount(account.username, me.id, me.name)
         } else {
             device.setLastAccount(null)
+            // Вышли — на домашнем экране не остаётся записей друзей
+            runCatching { ru.wishka.memory.widget.Widgets.clear(context.applicationContext) }
             vm.reset()
         }
     }
@@ -277,6 +279,11 @@ fun AppRoot(vm: AppViewModel = viewModel(), authVm: AuthViewModel = viewModel())
             delay(500)
             val snapshot = vm.snapshot()
             withContext(Dispatchers.IO) { runCatching { store.save(login, snapshot, s.me) } }
+            // Виджеты на домашнем экране — из того же состояния (перерисуются, только если что-то поменялось)
+            val widgets = ru.wishka.memory.data.WidgetData.build(
+                s.me.id, s.feedWithOlder, s.following, s.together, s.witnessRequests.size, System.currentTimeMillis(),
+            )
+            withContext(Dispatchers.IO) { runCatching { ru.wishka.memory.widget.Widgets.publish(context.applicationContext, widgets) } }
         }
     }
 
@@ -520,6 +527,8 @@ private fun MainScreen(vm: AppViewModel, onSaveProfile: (String, ProfileInfo) ->
             },
             onPerson = vm::openPerson,
             onUntagMe = { post -> vm.untagMe(post.id) },
+            onWitness = { post, yes -> vm.witness(post.id, yes) },
+            onSeries = vm::openSeries,
         )
     }
     val sync = ru.wishka.memory.ui.components.SyncInfo(state.netStatus) { owner -> state.uploadProgress(owner) }
@@ -571,6 +580,7 @@ private fun MainScreen(vm: AppViewModel, onSaveProfile: (String, ProfileInfo) ->
                             section == ProfileSection.Stickers -> StickerStudioScreen(vm, state, padding)
                             section == ProfileSection.Recap -> RecapScreen(vm, state, padding)
                             section == ProfileSection.Shelf -> ShelfScreen(vm, state, padding)
+                            section == ProfileSection.Constellation -> ru.wishka.memory.ui.moments.ConstellationScreen(vm, state, padding)
                             section == ProfileSection.Premium -> ru.wishka.memory.ui.premium.PremiumScreen(vm, state, padding)
                             section != null -> ProfileSectionScreen(vm, state, section, padding)
                             else -> ProfileScreen(vm, state, padding, onSaveProfile)
@@ -639,6 +649,8 @@ private fun MainScreen(vm: AppViewModel, onSaveProfile: (String, ProfileInfo) ->
             )
         }
         state.echo?.let { EchoDialog(vm, state, it) }
+        // «Продолжение следует»: части серии
+        state.openSeriesId?.let { id -> ru.wishka.memory.ui.moments.SeriesSheet(vm, state, id) }
         state.openedInvite?.let { InviteDialog(vm, it) }
         state.viewing?.let { MediaViewer(it, onClose = vm::closeMedia, onPerson = { id -> vm.closeMedia(); vm.openPerson(id) }) }
         state.reporting?.let { target ->

@@ -60,6 +60,10 @@ class LinkActions(
     val onPerson: (Int) -> Unit = {},
     /** Убрать отметку с собой на фото записи. */
     val onUntagMe: (Post) -> Unit = {},
+    /** Чек-ин со свидетелем: «Да, были вместе» (true) или «Не со мной» (false). */
+    val onWitness: (Post, Boolean) -> Unit = { _, _ -> },
+    /** «Продолжение следует»: открыть серию по номеру. */
+    val onSeries: (Long) -> Unit = {},
 )
 
 val LocalLinkActions = staticCompositionLocalOf<LinkActions?> { null }

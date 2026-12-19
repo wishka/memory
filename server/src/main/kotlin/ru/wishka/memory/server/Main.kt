@@ -1,6 +1,7 @@
 package ru.wishka.memory.server
 
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
@@ -10,7 +11,9 @@ import io.ktor.server.http.content.LocalFileContent
 import io.ktor.server.netty.Netty
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
-import io.ktor.server.request.receive
+import io.ktor.server.request.receiveChannel
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
@@ -64,12 +67,33 @@ fun main() {
     val liveKit = LiveKit.fromEnv(env)
     println(if (liveKit != null) "Звонки и эфиры: LiveKit ${liveKit.url}" else "Звонки и эфиры выключены: нет LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET (docs/LIVE.md)")
     val core = Core(store, dataDir, pusher = pusher, admins = admins, liveKit = liveKit)
+    // Отложенные записи: раз в 15 секунд выпустить всё, чему пора
+    kotlin.concurrent.fixedRateTimer("publish-due", daemon = true, initialDelay = 5_000, period = 15_000) {
+        runCatching { core.publishDue() }.onFailure { println("Отложенные записи: ${it.message}") }
+    }
     println("Memory server: порт $port, файлы — ${dataDir.absolutePath}")
     embeddedServer(Netty, port = port, host = "0.0.0.0") { memory(core) }.start(wait = true)
 }
 
 /** Методы, у которых есть тело. */
 private val WITH_BODY = setOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Patch)
+
+/** Предел тела обычного запроса (JSON) и куска загрузки tus (PATCH /v1/uploads/…). */
+const val MAX_BODY = 2 * 1024 * 1024
+const val MAX_CHUNK = 8 * 1024 * 1024
+
+/** Тело целиком, но не больше limit байт; больше — null (ответ 413). */
+private suspend fun readLimited(ch: ByteReadChannel, limit: Int): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    while (true) {
+        val n = ch.readAvailable(buf, 0, buf.size)
+        if (n < 0) break
+        out.write(buf, 0, n)
+        if (out.size() > limit) return null
+    }
+    return out.toByteArray()
+}
 
 fun Application.memory(core: Core) {
     install(WebSockets) {
@@ -124,7 +148,20 @@ fun Application.memory(core: Core) {
         route("{...}") {
             handle {
                 val method = call.request.httpMethod
-                val body: ByteArray? = if (method in WITH_BODY) call.receive<ByteArray>() else null
+                // Тело читается до проверки входа: без предела один запрос без токена
+                // съел бы всю память сервера (-Xmx384m). Куски tus у телефонов — по 1 МБ.
+                val limit = if (call.request.path().startsWith("/v1/uploads/")) MAX_CHUNK else MAX_BODY
+                val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                if (method in WITH_BODY && declared != null && declared > limit) {
+                    call.respond(HttpStatusCode.PayloadTooLarge)
+                    return@handle
+                }
+                val body: ByteArray? = if (method in WITH_BODY) {
+                    readLimited(call.receiveChannel(), limit) ?: run {
+                        call.respond(HttpStatusCode.PayloadTooLarge)
+                        return@handle
+                    }
+                } else null
                 val headers = call.request.headers.entries().associate { it.key to it.value.firstOrNull().orEmpty() }
                 val query = call.request.queryParameters.entries().associate { it.key to it.value.firstOrNull().orEmpty() }
                 val req = Req(method.value, call.request.path(), query, headers, body)

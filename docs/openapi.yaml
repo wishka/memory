@@ -83,6 +83,131 @@ paths:
     delete:
       summary: Больше не нравится (повтор безопасен)
       responses: { "204": { description: Готово } }
+  /v1/me/scheduled:
+    get:
+      summary: Свои отложенные записи — по времени выхода (publishAt)
+      responses:
+        "200":
+          description: Записи
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Post" } }
+  /v1/me/series:
+    get:
+      summary: «Продолжение следует» — мои серии (номер — номер первой части, название, сколько частей)
+      responses:
+        "200":
+          description: Серии
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer, format: int64 }
+                        title: { type: string }
+                        parts: { type: integer }
+  /v1/series/{seriesId}:
+    parameters:
+      - { name: seriesId, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      summary: Серия целиком — видимые части по порядку, жду ли продолжения, сколько ждут
+      responses:
+        "200":
+          description: Серия
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer, format: int64 }
+                  title: { type: string }
+                  author: { type: integer }
+                  following: { type: boolean }
+                  followers: { type: integer }
+                  items: { type: array, items: { $ref: "#/components/schemas/Post" } }
+        "404": { description: Нет такой серии }
+  /v1/series/{seriesId}/follow:
+    parameters:
+      - { name: seriesId, in: path, required: true, schema: { type: integer, format: int64 } }
+    put:
+      summary: «Ждать продолжения» — пуш type=series, когда выйдет следующая часть
+      responses:
+        "200": { description: "{ following, followers }" }
+        "422": { description: Это ваша серия }
+    delete:
+      summary: Перестать ждать
+      responses:
+        "200": { description: "{ following, followers }" }
+  /v1/capsules:
+    get:
+      summary: «Капсулы встречи» — отправленные и полученные; запечатанная мне — без text
+      responses:
+        "200":
+          description: Капсулы
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Capsule" } }
+    post:
+      summary: Запечатать послание другу до встречи (подтверждённого «были вместе»)
+      parameters:
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to, text]
+              properties:
+                to: { type: integer }
+                text: { type: string, maxLength: 2000 }
+      responses:
+        "201": { description: Капсула, content: { application/json: { schema: { $ref: "#/components/schemas/Capsule" } } } }
+        "403": { description: Не друг }
+        "422": { description: Больше 10 запечатанных одному человеку }
+  /v1/capsules/{capsuleId}:
+    parameters:
+      - { name: capsuleId, in: path, required: true, schema: { type: integer, format: int64 } }
+    delete:
+      summary: Удалить — автор в любой момент, получатель — только открытую
+      responses:
+        "204": { description: Удалена }
+        "403": { description: Не ваша капсула }
+  /v1/posts/{postId}/witness:
+    parameters:
+      - { name: postId, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      summary: «Да, я был там» — подтвердить себя в чек-ине друга (checkIn.with → checkIn.witnessed); повтор безопасен
+      responses:
+        "200": { description: Запись целиком, content: { application/json: { schema: { $ref: "#/components/schemas/Post" } } } }
+        "403": { description: Вас не отмечали или запись не видна }
+    delete:
+      summary: «Не со мной» — снять свою отметку (и подтверждение) из чек-ина
+      responses:
+        "200": { description: Запись целиком, content: { application/json: { schema: { $ref: "#/components/schemas/Post" } } } }
+  /v1/me/witness:
+    get:
+      summary: Чек-ины друзей, где вас отметили «вместе с», а вы ещё не ответили
+      responses:
+        "200":
+          description: Записи
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Post" } }
   /v1/chats/{chatId}/messages:
     parameters:
       - { name: chatId, in: path, required: true, schema: { type: integer } }
@@ -140,6 +265,7 @@ paths:
               properties:
                 login: { type: string }
                 password: { type: string }
+                code: { type: string, description: "Двухфакторный вход: 6 цифр из приложения-аутентификатора или резервный код «abcd-efgh»" }
                 device:
                   type: object
                   properties: { name: { type: string }, platform: { enum: [android, ios, web] } }
@@ -149,7 +275,61 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Tokens" }
-        "401": { description: Неверный логин или пароль }
+        "401": { description: "Неверный логин или пароль; twoFactor: true в ответе — пароль верный, нужен (другой) code" }
+        "429": { description: Слишком много попыток — подождите 15 минут }
+  /v1/me/2fa:
+    get:
+      summary: Включён ли двухфакторный вход и сколько осталось резервных кодов
+      responses:
+        "200":
+          description: Состояние
+          content:
+            application/json:
+              schema: { type: object, properties: { enabled: { type: boolean }, recoveryLeft: { type: integer } } }
+  /v1/me/2fa/setup:
+    post:
+      summary: Новый секрет TOTP (по паролю). Включится только после /enable с верным кодом
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { password: { type: string } } } } }
+      responses:
+        "200":
+          description: "secret (base32) и uri (otpauth://…) для приложения-аутентификатора"
+          content:
+            application/json:
+              schema: { type: object, properties: { secret: { type: string }, uri: { type: string } } }
+        "403": { description: Пароль не подходит }
+        "409": { description: Уже включён }
+  /v1/me/2fa/enable:
+    post:
+      summary: Включить — код из приложения-аутентификатора; ответ — 10 резервных кодов (показываются один раз)
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { code: { type: string } } } } }
+      responses:
+        "200":
+          description: Включён
+          content:
+            application/json:
+              schema: { type: object, properties: { enabled: { type: boolean }, recovery: { type: array, items: { type: string } } } }
+        "403": { description: Код не подходит }
+  /v1/me/2fa/disable:
+    post:
+      summary: Выключить — пароль и код (или резервный)
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { password: { type: string }, code: { type: string } } } } }
+      responses:
+        "204": { description: Выключен }
+        "403": { description: Пароль или код не подходит }
+  /v1/me/2fa/recovery:
+    post:
+      summary: Новые резервные коды взамен старых — пароль и код
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { password: { type: string }, code: { type: string } } } } }
+      responses:
+        "200":
+          description: Новые коды
+          content:
+            application/json:
+              schema: { type: object, properties: { recovery: { type: array, items: { type: string } } } }
   /v1/auth/refresh:
     post:
       summary: Новая пара токенов по токену обновления
@@ -933,6 +1113,16 @@ components:
       schema: { type: string, format: uuid }
       description: Один и тот же при каждом повторе одного действия
   schemas:
+    Capsule:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        from: { type: integer }
+        to: { type: integer }
+        createdAt: { type: integer, format: int64 }
+        openedAt: { type: integer, format: int64, description: 0 — ещё запечатана }
+        text: { type: string, description: Нет у запечатанной чужой }
+        peerInfo: { type: object, description: Второй человек (id, name, hue…) }
     RoomTicket:
       type: object
       description: Куда подключаться в LiveKit
@@ -1094,7 +1284,22 @@ components:
         comments: { type: integer }
         artSeed: { type: [integer, "null"] }
         media: { type: array, items: { $ref: "#/components/schemas/Attachment" } }
-        checkIn: { type: [object, "null"] }
+        checkIn:
+          type: [object, "null"]
+          description: >-
+            Чек-ин. with — номера друзей «вместе с» (до 5; сервер оставляет только друзей),
+            witnessed — кто из них подтвердил (ставит только сервер)
+        publishAt:
+          type: integer
+          format: int64
+          description: >-
+            Отложенная запись: когда выйдет (мс). При создании (POST /v1/posts) — не дальше 60 дней,
+            не в группе и без чек-ина; до выхода запись видит только автор. PATCH /v1/posts/{id}
+            с publishAt — перенести, с 0 или прошедшим временем — опубликовать сейчас.
+        withInfo:
+          type: array
+          description: Имена отмеченных «вместе с» (id, name, handle, hue)
+          items: { type: object }
         poll: { type: [object, "null"] }
         repostOf: { type: [object, "null"] }
         reposts: { type: integer }

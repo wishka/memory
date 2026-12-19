@@ -64,6 +64,14 @@ final class DemoServer: Transport {
     // Участники переписок: кто «прочитает» и кому дойдёт
     private var members: [Int: [Int]] = [:]
     private var groups: [Int: JSONObject] = [:]
+    /// «Были вместе?»: чек-ин демо-подруги, где отмечены вы, — чтобы
+    /// подтверждение можно было попробовать без настоящего сервера.
+    private var asks: [Post] = []
+    /// Двухфакторный вход, как на настоящем сервере (пароль демо-сервер не знает — его проверяет телефон).
+    private var tfSecret = ""
+    private var tfPending = ""
+    private var tfLastStep: Int64 = 0
+    private var tfRecovery: [String] = []
 
     /// Загрузка tus: сколько ждём, что уже пришло.
     private final class Blob {
@@ -123,6 +131,13 @@ final class DemoServer: Transport {
             p.comments = (i * 3) % 9
             p.createdAt = Json.date(at)
             posts.append(p)
+        }
+        if var run = activity("run")?.checkIn("Набережная", 6, minutes: 36), let vera = Demo.people.first {
+            run.with = [Demo.me.id]
+            var ask = Post(id: 5_999_000, author: vera, text: "Утренняя пробежка — спасибо за компанию!", minutesAgo: 0)
+            ask.createdAt = Json.date(clock() - 2 * 60 * 60 * 1000)
+            ask.checkIn = run
+            asks.append(ask)
         }
     }
 
@@ -205,10 +220,11 @@ final class DemoServer: Transport {
         let p: [String] = path.split(separator: "/").map(String.init)
         // Вход и всё «своё» — только с токеном
         if path.hasPrefix("/v1/auth/") { return auth(r, path) }
-        let needsAuth = path == "/v1/me" || path.hasPrefix("/v1/devices")
+        let needsAuth = path == "/v1/me" || path.hasPrefix("/v1/devices") || path.hasPrefix("/v1/me/2fa")
         let device = deviceOf(r)
         if needsAuth && device == nil { return HttpResponse(code: 401, body: Data("Нужен вход".utf8)) }
         device?.lastSeen = clock()
+        if path.hasPrefix("/v1/me/2fa") { return twoFactorRoute(r, path) }
         if let mine = accountRoute(r, path, p, device) { return mine }
         if let people = peopleRoute(r, path, p) { return people }
         if let chats = chatRoute(r, path, p) { return chats }
@@ -218,6 +234,13 @@ final class DemoServer: Transport {
             return page(posts.filter { $0.author.id == userId }, r)
         }
         if r.method == "POST" && path == "/v1/posts" { return createPost(r) }
+        if r.method == "GET" && path == "/v1/me/witness" {
+            let me = me().id
+            let c = codec()
+            let waiting = (asks + posts).filter { $0.checkIn?.waitsFor(me) == true }
+            return json(["items": waiting.map { c.postJson($0) }])
+        }
+        if p.count == 4 && p[1] == "posts" && p[3] == "witness" { return witness(Int64(p[2]), r.method) }
         if p.count == 4 && p[1] == "posts" && p[3] == "like" {
             guard let id = Int64(p[2]) else { return notFound() }
             switch r.method {
@@ -425,11 +448,68 @@ final class DemoServer: Transport {
         return o
     }
 
+    private func passSecondFactor(_ code: String) -> Bool {
+        if let step = Totp.check(code, secret: tfSecret, nowMs: clock(), lastStep: tfLastStep) {
+            tfLastStep = step
+            return true
+        }
+        let key = code.lowercased().filter { $0.isLetter || $0.isNumber }
+        if key.count == 8, let i = tfRecovery.firstIndex(where: { $0.replacingOccurrences(of: "-", with: "") == key }) {
+            tfRecovery.remove(at: i)
+            return true
+        }
+        return false
+    }
+
+    /// /v1/me/2fa… — как server/Core.kt (только пароль здесь любой непустой).
+    private func twoFactorRoute(_ r: HttpRequest, _ path: String) -> HttpResponse {
+        let body = bodyJson(r) ?? [:]
+        let passwordOk = !Json.string(body, "password").isEmpty
+        switch (path, r.method) {
+        case ("/v1/me/2fa", "GET"):
+            return json(["enabled": !tfSecret.isEmpty, "recoveryLeft": tfRecovery.count])
+        case ("/v1/me/2fa/setup", "POST"):
+            if !tfSecret.isEmpty { return HttpResponse(code: 409) }
+            if !passwordOk { return HttpResponse(code: 403) }
+            tfPending = Totp.newSecret()
+            let uri = "otpauth://totp/Memory:\(me().handle)?secret=\(tfPending)&issuer=Memory&algorithm=SHA1&digits=6&period=30"
+            return json(["secret": tfPending, "uri": uri])
+        case ("/v1/me/2fa/enable", "POST"):
+            guard !tfPending.isEmpty, let step = Totp.check(Json.string(body, "code"), secret: tfPending, nowMs: clock()) else {
+                return HttpResponse(code: 403)
+            }
+            tfSecret = tfPending
+            tfPending = ""
+            tfLastStep = step
+            tfRecovery = (0..<10).map { _ in Totp.recoveryCode() }
+            return json(["enabled": true, "recovery": tfRecovery])
+        case ("/v1/me/2fa/disable", "POST"), ("/v1/me/2fa/recovery", "POST"):
+            let disable = path.hasSuffix("disable")
+            if tfSecret.isEmpty { return HttpResponse(code: disable ? 204 : 409) }
+            if !passwordOk || !passSecondFactor(Json.string(body, "code")) { return HttpResponse(code: 403) }
+            if disable {
+                tfSecret = ""
+                tfRecovery = []
+                return HttpResponse(code: 204)
+            }
+            tfRecovery = (0..<10).map { _ in Totp.recoveryCode() }
+            return json(["recovery": tfRecovery])
+        default:
+            return notFound()
+        }
+    }
+
     private func auth(_ r: HttpRequest, _ path: String) -> HttpResponse {
         switch path {
         case "/v1/auth/login", "/v1/auth/register":
             let body = bodyJson(r) ?? [:]
             if Json.string(body, "login").trimmingCharacters(in: .whitespaces).isEmpty { return HttpResponse(code: 400) }
+            // Двухфакторный вход: без верного кода — 401 с twoFactor, как настоящий сервер
+            let code = Json.string(body, "code").trimmingCharacters(in: .whitespaces)
+            if path == "/v1/auth/login" && !tfSecret.isEmpty && !passSecondFactor(code) {
+                let o: JSONObject = ["error": code.isEmpty ? "Нужен код" : "Код не подходит", "twoFactor": true]
+                return json(o, 401)
+            }
             // Демо: пароль проверяет телефон (LocalAuth); здесь — любой
             let now = clock()
             if devices.isEmpty {
@@ -495,7 +575,8 @@ final class DemoServer: Transport {
     private func page(_ source: [Post], _ r: HttpRequest) -> HttpResponse {
         let asked = Int(r.query["limit"] ?? "") ?? Api.page
         let limit = min(max(asked, 1), 100)
-        let sorted = source.sorted { a, b in
+        let now = clock()
+        let sorted = source.filter { Json.ms($0.publishAt) <= now }.sorted { a, b in
             let ta = Json.ms(a.createdAt)
             let tb = Json.ms(b.createdAt)
             if ta != tb { return ta > tb }
@@ -543,14 +624,41 @@ final class DemoServer: Transport {
         var o = c.postJson(post)
         o["id"] = nextId
         o["author"] = me().id
-        o["createdAt"] = clock()
+        // Отложенная (как на сервере): время выхода — момент публикации, до него в лентах не видна
+        let now = clock()
+        let later = post.checkIn == nil ? Json.ms(post.publishAt) : 0
+        o["createdAt"] = later > now ? later : now
+        o["publishAt"] = later > now ? later : 0
         o["outboxKey"] = ""
         nextId += 1
-        guard let saved = c.postOf(o) else { return HttpResponse(code: 422) }
+        guard var saved = c.postOf(o) else { return HttpResponse(code: 422) }
+        // Подтверждения ставят только сами отмеченные
+        saved.checkIn?.witnessed = []
         posts.append(saved)
         let out = c.postJson(saved)
         if let key { byKey[key] = out }
         return json(out, 201)
+    }
+
+    /// «Да, были вместе» (POST) или «Не со мной» (DELETE) — как на настоящем сервере.
+    private func witness(_ id: Int64?, _ method: String) -> HttpResponse {
+        let me = me().id
+        func change(_ list: inout [Post]) -> Post? {
+            guard let i = list.firstIndex(where: { $0.id == id }), var c = list[i].checkIn, c.with.contains(me) else { return nil }
+            switch method {
+            case "POST": if !c.witnessed.contains(me) { c.witnessed.append(me) }
+            case "DELETE":
+                c.with.removeAll { $0 == me }
+                c.witnessed.removeAll { $0 == me }
+            default: return nil
+            }
+            list[i].checkIn = c
+            return list[i]
+        }
+        var found = change(&asks)
+        if found == nil { found = change(&posts) }
+        guard let p = found else { return HttpResponse(code: 403, body: Data("Вас не отмечали".utf8)) }
+        return json(codec().postJson(p))
     }
 
     // MARK: - Переписка

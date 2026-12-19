@@ -2,6 +2,8 @@ package ru.wishka.memory.ui.profile
 
 import ru.wishka.memory.ui.components.label
 import ru.wishka.memory.i18n.t
+import ru.wishka.memory.i18n.tf
+import ru.wishka.memory.ui.moments.capsulesSection
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -172,8 +174,9 @@ fun ProfileSectionScreen(vm: AppViewModel, state: UiState, section: ProfileSecti
                     )
                 }
             }
-            // «Моя музыка», «Студия» и «Итоги» — свои экраны
-            ProfileSection.Music, ProfileSection.Stickers, ProfileSection.Recap, ProfileSection.Shelf, ProfileSection.Premium -> Unit
+            ProfileSection.Capsules -> capsulesSection(vm, state)
+            // «Моя музыка», «Студия», «Итоги», «Созвездие» — свои экраны
+            ProfileSection.Music, ProfileSection.Stickers, ProfileSection.Recap, ProfileSection.Shelf, ProfileSection.Premium, ProfileSection.Constellation -> Unit
         }
     }
 }
@@ -190,6 +193,8 @@ private fun subtitle(state: UiState, section: ProfileSection): String = when (se
     ProfileSection.Premium -> ""
     ProfileSection.Requests -> plural(state.followRequests.size, "заявка", "заявки", "заявок")
     ProfileSection.Tagged -> plural(state.taggedPosts.size, "запись", "записи", "записей")
+    ProfileSection.Capsules -> if (state.sealedForMe > 0) tf("ждут встречи: %s", state.sealedForMe) else ""
+    ProfileSection.Constellation -> ""
 }
 
 /** Заявка в друзья ко мне: принять или отклонить. */

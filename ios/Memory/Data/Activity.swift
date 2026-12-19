@@ -23,6 +23,14 @@ enum ActivityKind: String, Codable, CaseIterable {
     case tagged = "tagged"
     case storyReply = "story_reply"
     case missedCall = "missed_call"
+    /// Друг отметил меня «вместе с» в чек-ине — ждёт подтверждения.
+    case witness = "witness_ask"
+    /// Друг подтвердил «были вместе» в моём чек-ине.
+    case witnessed = "witnessed"
+    /// Вышла новая часть серии, которую я жду («Продолжение следует»).
+    case seriesPart = "series"
+    /// Встреча подтверждена — открылись капсулы (count — сколько).
+    case capsuleOpened = "capsule_open"
 
     var id: String { rawValue }
 
@@ -221,6 +229,14 @@ enum Activity {
             return tf(verb("%s ответили на вашу историю", "%s ответил на вашу историю", "%s ответила на вашу историю"), names) + quote
         case .missedCall:
             return tf("Пропущенный звонок: %s", names)
+        case .witness:
+            return tf(verb("%s отметили, что вы были вместе", "%s отметил, что вы были вместе", "%s отметила, что вы были вместе"), names) + quote
+        case .witnessed:
+            return tf(verb("%s подтвердили: вы были вместе", "%s подтвердил: вы были вместе", "%s подтвердила: вы были вместе"), names) + quote
+        case .seriesPart:
+            return tf(verb("%s выложили продолжение", "%s выложил продолжение", "%s выложила продолжение"), names) + quote
+        case .capsuleOpened:
+            return tf("Вы встретились с %s — капсулы открылись: %s", names, g.count)
         }
     }
 

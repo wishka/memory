@@ -55,6 +55,9 @@ struct NetError: Error, Equatable {
     let message: String
     let retryAfterMs: Int64
 
+    /// Пароль верный, но включён двухфакторный вход: нужен код (сервер ответил 401 с twoFactor: true).
+    var secondFactor: Bool { code == 401 && message.replacingOccurrences(of: " ", with: "").contains("\"twoFactor\":true") }
+
     init(_ kind: Kind, code: Int = 0, message: String = "", retryAfterMs: Int64 = 0) {
         self.kind = kind
         self.code = code

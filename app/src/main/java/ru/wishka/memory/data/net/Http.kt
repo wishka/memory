@@ -40,6 +40,10 @@ interface Transport {
 class NetError(val kind: Kind, val code: Int = 0, message: String = "", val retryAfterMs: Long = 0) : Exception(message.ifEmpty { kind.name }) {
     enum class Kind { Offline, Timeout, Server, Client, Auth, Conflict, BadData }
 
+    /** Пароль верный, но включён двухфакторный вход: нужен код (сервер ответил 401 с twoFactor: true). */
+    val secondFactor: Boolean
+        get() = code == 401 && message.orEmpty().replace(" ", "").contains("\"twoFactor\":true")
+
     /** Можно ли повторить позже: сеть, таймаут, сбой сервера, «слишком часто». */
     val retryable: Boolean
         get() = kind == Kind.Offline || kind == Kind.Timeout || kind == Kind.Server || code == 429 || code == 408

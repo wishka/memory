@@ -50,6 +50,9 @@ class Session(private val store: KeyValueStore?, login: String) {
     }
 }
 
+/** Двухфакторный вход на сервере: включён ли, сколько осталось резервных кодов. */
+data class TwoFactorStatus(val enabled: Boolean, val recoveryLeft: Int)
+
 /** Устройство, с которого вошли: «Pixel 8 · Android», «этот телефон». */
 data class DeviceInfo(val id: String, val name: String, val platform: String, val lastSeen: Long, val current: Boolean)
 

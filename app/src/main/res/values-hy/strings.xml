@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Виджеты на домашнем экране: название и описание в списке виджетов -->
+    <string name="widget_friends">Memory · ընկերներ</string>
+    <string name="widget_friends_desc">Ընկերների թարմ գրառումներն ու չեկ-ինները</string>
+    <string name="widget_goal">Memory · նպատակ</string>
+    <string name="widget_goal_desc">«Միասին» ընդհանուր նպատակը և ձեր ներդրումը</string>
+    <string name="widget_cache">Memory · գանձ</string>
+    <string name="widget_cache_desc">Ձեզ մոտ ամենամոտ գանձը</string>
+</resources>

@@ -108,6 +108,13 @@ class PgStore(url: String, user: String, password: String) : Store {
         update("UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?", passHash, salt, id)
     }
 
+    override fun twoFactor(userId: Int): String =
+        query("SELECT two_factor FROM users WHERE id = ?", userId, map = { it.getString(1) }).firstOrNull().orEmpty()
+
+    override fun setTwoFactor(userId: Int, json: String) {
+        update("UPDATE users SET two_factor = ? WHERE id = ?", json, userId)
+    }
+
     override fun updateUser(row: UserRow) {
         update(
             "UPDATE users SET name = ?, hue = ?, public_key = ?, profile = ?, profile_updated = ?, closed = ?, banned = ? WHERE id = ?",
@@ -165,6 +172,16 @@ class PgStore(url: String, user: String, password: String) : Store {
         query("SELECT 1 FROM blocks WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?) LIMIT 1", a, b, b, a) { true }.isNotEmpty()
 
     override fun deletePost(id: Long) { update("DELETE FROM posts WHERE id = ?", id) }
+
+    override fun scheduledPosts(author: Int): List<PostRow> =
+        query("SELECT $postCols FROM posts WHERE kind = 'scheduled' AND author = ? ORDER BY created, id", author, map = ::postOf)
+
+    override fun duePosts(now: Long, limit: Int): List<PostRow> =
+        query("SELECT $postCols FROM posts WHERE kind = 'scheduled' AND created <= ? ORDER BY created, id LIMIT ?", now, limit, map = ::postOf)
+
+    override fun setPostSchedule(id: Long, kind: String, created: Long) {
+        update("UPDATE posts SET kind = ?, created = ? WHERE id = ?", kind, created, id)
+    }
 
     override fun uploadsOf(owner: Int) =
         query("SELECT id, owner, length, \"offset\", meta, created FROM uploads WHERE owner = ?", owner, map = ::uploadOf)
@@ -543,11 +560,47 @@ class PgStore(url: String, user: String, password: String) : Store {
         update("DELETE FROM idem WHERE created < ?", now - 86_400_000L)
     }
 
+    override fun setSeriesFollow(series: Long, userId: Int, on: Boolean) {
+        if (on) update("INSERT INTO series_follows (series, user_id) SELECT id, ? FROM posts WHERE id = ? ON CONFLICT DO NOTHING", userId, series)
+        else update("DELETE FROM series_follows WHERE series = ? AND user_id = ?", series, userId)
+    }
+
+    override fun seriesFollowers(series: Long): List<Int> =
+        query("SELECT user_id FROM series_follows WHERE series = ?", series) { it.getInt(1) }
+
+    override fun followedSeries(userId: Int, series: Collection<Long>): Set<Long> {
+        if (series.isEmpty()) return emptySet()
+        val marks = series.joinToString(",") { "?" }
+        return query("SELECT series FROM series_follows WHERE user_id = ? AND series IN ($marks)", userId, *series.toTypedArray()) { it.getLong(1) }.toSet()
+    }
+
+    private val capsuleCols = "id, author, recipient, created, body, opened"
+    private fun capsuleOf(r: ResultSet) = CapsuleRow(r.getLong(1), r.getInt(2), r.getInt(3), r.getLong(4), r.getString(5), r.getLong(6))
+
+    override fun createCapsule(author: Int, recipient: Int, created: Long, body: String): CapsuleRow = query(
+        "INSERT INTO capsules (author, recipient, created, body) VALUES (?, ?, ?, ?) RETURNING $capsuleCols",
+        author, recipient, created, body, map = ::capsuleOf,
+    ).first()
+
+    override fun capsule(id: Long) = query("SELECT $capsuleCols FROM capsules WHERE id = ?", id, map = ::capsuleOf).firstOrNull()
+
+    override fun capsulesOf(userId: Int): List<CapsuleRow> =
+        query("SELECT $capsuleCols FROM capsules WHERE author = ? OR recipient = ? ORDER BY id DESC", userId, userId, map = ::capsuleOf)
+
+    override fun sealedBetween(a: Int, b: Int): List<CapsuleRow> = query(
+        "SELECT $capsuleCols FROM capsules WHERE opened = 0 AND ((author = ? AND recipient = ?) OR (author = ? AND recipient = ?))",
+        a, b, b, a, map = ::capsuleOf,
+    )
+
+    override fun openCapsule(id: Long, at: Long) { update("UPDATE capsules SET opened = ? WHERE id = ?", at, id) }
+
+    override fun deleteCapsule(id: Long) { update("DELETE FROM capsules WHERE id = ?", id) }
+
     /** Только для тестов на пустой базе: стереть всё. */
     fun wipe() {
         tx { c ->
             c.createStatement().use { st ->
-                st.execute("TRUNCATE highlights, community_members, communities, reports, blocks, close_friends, story_views, stories, comment_likes, comments, follows, idem, uploads, messages, members, chats, likes, posts, devices, users RESTART IDENTITY")
+                st.execute("TRUNCATE capsules, series_follows, highlights, community_members, communities, reports, blocks, close_friends, story_views, stories, comment_likes, comments, follows, idem, uploads, messages, members, chats, likes, posts, devices, users RESTART IDENTITY")
                 st.execute("ALTER SEQUENCE user_seq RESTART WITH 100001")
                 st.execute("ALTER SEQUENCE post_seq RESTART WITH 10000001")
                 st.execute("ALTER SEQUENCE comment_seq RESTART WITH 10000001")

@@ -210,3 +210,25 @@ CREATE TABLE IF NOT EXISTS highlights (
     owner INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
     body  TEXT NOT NULL
 );
+
+-- Двухфакторный вход: секрет TOTP, включён ли, последний шаг, хеши резервных кодов (JSON; Core.TwoFactor)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor TEXT NOT NULL DEFAULT '';
+
+-- «Продолжение следует»: кто ждёт новых частей серии (series — номер первой части)
+CREATE TABLE IF NOT EXISTS series_follows (
+    series  BIGINT  NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    PRIMARY KEY (series, user_id)
+);
+
+-- «Капсулы встречи»: послание другу, запечатанное до следующей встречи (opened = 0 — ещё запечатана)
+CREATE TABLE IF NOT EXISTS capsules (
+    id        BIGSERIAL PRIMARY KEY,
+    author    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    recipient INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    created   BIGINT  NOT NULL,
+    body      TEXT    NOT NULL,
+    opened    BIGINT  NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS capsules_author ON capsules (author);
+CREATE INDEX IF NOT EXISTS capsules_recipient ON capsules (recipient);

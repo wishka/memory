@@ -314,20 +314,33 @@ data class TogetherState(
         if (amount <= 0) this
         else copy(goals = goals.map { if (it.id == id) it.copy(joined = true, mine = it.mine + amount, total = it.total + amount, participants = it.participants + if (it.joined) 0 else 1) else it })
 
-    /** Чек-ин сам засчитывается в цели, где вы участвуете: километры, книги. */
-    fun afterCheckIn(c: CheckIn): TogetherState {
-        var s = this
-        for (g in goals.filter { it.joined }) {
-            val amount = when (g.metric) {
-                GoalMetric.Km -> if (isKilometers(c.unit)) c.amount else 0.0
-                GoalMetric.Books -> if (c.activity == "book") 1.0 else 0.0
-                GoalMetric.Hours -> if (c.unit == "мин" && c.activity in setOf("gym", "yoga", "study")) c.amount / 60 else 0.0
-                else -> 0.0
-            }
-            s = s.contribute(g.id, amount)
+    /** Сколько чек-ин даст каждой цели, где вы участвуете: километры, книги, часы. */
+    fun checkInShares(c: CheckIn): Map<String, Double> = goals.filter { it.joined }.associate { g ->
+        g.id to when (g.metric) {
+            GoalMetric.Km -> if (isKilometers(c.unit)) c.amount else 0.0
+            GoalMetric.Books -> if (c.activity == "book") 1.0 else 0.0
+            GoalMetric.Hours -> if (c.unit == "мин" && c.activity in setOf("gym", "yoga", "study")) c.amount / 60 else 0.0
+            else -> 0.0
         }
-        return s
-    }
+    }.filterValues { it > 0 }
+
+    /** Чек-ин сам засчитывается в цели, где вы участвуете: километры, книги. */
+    fun afterCheckIn(c: CheckIn): TogetherState = withShares(checkInShares(c))
+
+    /** Внести вклады по целям разом (то, что вернул checkInShares). */
+    fun withShares(shares: Map<String, Double>): TogetherState =
+        shares.entries.fold(this) { s, (id, amount) -> s.contribute(id, amount) }
+
+    /**
+     * Забрать вклад обратно: подтвердили «были вместе», потом передумали.
+     * Участие в цели остаётся; ниже нуля шкала не опускается.
+     */
+    fun withdraw(shares: Map<String, Double>): TogetherState =
+        if (shares.isEmpty()) this
+        else copy(goals = goals.map { g ->
+            val amount = shares[g.id] ?: return@map g
+            g.copy(mine = (g.mine - amount).coerceAtLeast(0.0), total = (g.total - amount).coerceAtLeast(0.0))
+        })
 
     // ---------- Навыки ----------
 

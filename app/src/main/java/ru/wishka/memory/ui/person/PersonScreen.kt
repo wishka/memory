@@ -70,6 +70,8 @@ fun PersonScreen(vm: AppViewModel, state: UiState, person: User, contentPadding:
     val requested = friend == FriendState.Requested
     val posts = if (blocked || hidden) emptyList() else state.postsOf(person.id)
     var menu by remember { mutableStateOf(false) }
+    var capsuleOpen by remember { mutableStateOf(false) }
+    if (capsuleOpen) ru.wishka.memory.ui.moments.CapsuleDialog(person, onSeal = { vm.sealCapsule(person.id, it) }, onDismiss = { capsuleOpen = false })
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -186,6 +188,10 @@ fun PersonScreen(vm: AppViewModel, state: UiState, person: User, contentPadding:
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
                             if (friend != FriendState.Incoming) FriendButton(friend, person.name, onToggle = { vm.toggleFriend(person.id) })
                             GhostButton(t("Написать"), onClick = { vm.writeTo(person.id) })
+                        }
+                        // «Капсула встречи» — только другу: откроется, когда увидитесь
+                        if (state.friends.any { it.id == person.id }) {
+                            GhostButton(t("Капсула встречи"), onClick = { capsuleOpen = true })
                         }
                     }
                 }

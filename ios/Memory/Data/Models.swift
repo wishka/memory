@@ -219,12 +219,16 @@ struct Post: Identifiable, Equatable, Codable {
     var outboxKey: String = ""
     /// Автор выключил комментарии к записи.
     var commentsOff: Bool = false
+    /// Отложенная запись: когда выйдет; nil — обычная. До выхода видна только автору — в «Запланированных».
+    var publishAt: Date? = nil
+    /// «Продолжение следует»: часть серии; nil — отдельная запись.
+    var series: SeriesRef? = nil
 }
 
 extension Post {
     private enum CodingKeys: String, CodingKey {
         case id, author, text, minutesAgo, artSeed, likes, liked, comments, media, commentList, createdAt,
-             checkIn, poll, editedAt, repostOf, reposts, place, outboxKey, commentsOff
+             checkIn, poll, editedAt, repostOf, reposts, place, outboxKey, commentsOff, publishAt, series
     }
 
     /// Чтение с запасом: репосты и место появились позже — старые сохранения читаются без них.
@@ -249,7 +253,12 @@ extension Post {
         place = try c.decodeIfPresent(SharedPlace.self, forKey: .place)
         outboxKey = try c.decodeIfPresent(String.self, forKey: .outboxKey) ?? ""
         commentsOff = try c.decodeIfPresent(Bool.self, forKey: .commentsOff) ?? false
+        publishAt = try c.decodeIfPresent(Date.self, forKey: .publishAt)
+        series = try c.decodeIfPresent(SeriesRef.self, forKey: .series)
     }
+
+    /// Отложена: выйдет позже.
+    func scheduled(_ now: Date = Date()) -> Bool { (publishAt ?? .distantPast) > now }
 }
 
 /// Запись внутри репоста или сообщения: копия сути на момент репоста —

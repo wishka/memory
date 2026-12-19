@@ -128,7 +128,7 @@ struct Poll: Equatable, Codable {
 }
 
 /// Опрос, который человек составил, но ещё не отправил: номер даёт модель.
-struct PollDraft: Equatable {
+struct PollDraft: Equatable, Codable {
     var question: String
     var options: [String]
     var multiple: Bool = false

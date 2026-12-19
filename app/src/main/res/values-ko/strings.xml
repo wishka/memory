@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Виджеты на домашнем экране: название и описание в списке виджетов -->
+    <string name="widget_friends">Memory · 친구</string>
+    <string name="widget_friends_desc">친구들의 최신 글과 체크인</string>
+    <string name="widget_goal">Memory · 목표</string>
+    <string name="widget_goal_desc">‘함께’ 공동 목표와 내 기여</string>
+    <string name="widget_cache">Memory · 보물</string>
+    <string name="widget_cache_desc">가장 가까운 보물</string>
+</resources>

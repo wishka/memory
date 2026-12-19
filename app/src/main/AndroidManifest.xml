@@ -59,6 +59,41 @@
             </intent-filter>
         </activity>
 
+        <!-- Виджеты на домашнем экране (widget/Widgets.kt) -->
+        <receiver
+            android:name=".widget.FriendsWidget"
+            android:exported="false"
+            android:label="@string/widget_friends">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_friends_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.GoalWidget"
+            android:exported="false"
+            android:label="@string/widget_goal">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_goal_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.CacheWidget"
+            android:exported="false"
+            android:label="@string/widget_cache">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_cache_info" />
+        </receiver>
+
         <!-- Пуши FCM: приёмник сообщений. Сам Firebase запускается только
              с ключами проекта (push/PushSetup.kt), поэтому автозапуск выключен. -->
         <service
