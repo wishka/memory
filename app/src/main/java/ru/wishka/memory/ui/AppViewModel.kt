@@ -143,6 +143,10 @@ enum class ProfileSection(private val ru: String) {
     Premium("Memory+"),
     /** Записи, где меня отметили на фото. */
     Tagged("Отметки"),
+    /** «Капсулы встречи»: запечатанные до встречи послания — мне и от меня. */
+    Capsules("Капсулы встречи"),
+    /** «Созвездие»: мои люди — звёзды, яркость по общим моментам. */
+    Constellation("Созвездие"),
     ;
 
     /** Название на выбранном языке. */
@@ -376,6 +380,28 @@ data class UiState(
     val storyViewersOf: Long? = null,
     /** История звонков. */
     val callLog: List<CallRecord> = emptyList(),
+    /** Черновики записей — только на телефоне. */
+    val drafts: List<PostDraft> = emptyList(),
+    /** Меняется, когда выходит отложенная запись — чтобы ленты перерисовались. */
+    val scheduleTick: Int = 0,
+    /** «Капсулы встречи»: отправленные и полученные. */
+    val capsules: List<Capsule> = emptyList(),
+    /** Серии, которых жду: номер серии → до какой части уже сказали. */
+    val seriesKnown: Map<Long, Int> = emptyMap(),
+    /** Открыта серия — лист с частями. */
+    val openSeriesId: Long? = null,
+    /** Части открытой серии с сервера (на телефоне могут быть не все). */
+    val seriesRemote: List<Post> = emptyList(),
+    /** «Лента с концом»: время самой свежей записи, до которой дочитали (хранится). */
+    val feedSeenAt: Long = 0,
+    /** Отметка этого запуска: что свежее — «новое» (не двигается, пока листаете). */
+    val feedMark: Long = 0,
+    /** Уже виденное под отметкой развернули. */
+    val feedShowSeen: Boolean = false,
+    /** Чужие чек-ины, где я подтвердил «были вместе»: засчитаны и мне. */
+    val witnessed: List<WitnessedCheckIn> = emptyList(),
+    /** Чек-ины друзей, где меня отметили «вместе с», а я ещё не ответил. */
+    val witnessRequests: List<Post> = emptyList(),
     /** Звонок, который идёт сейчас. */
     val call: ActiveCall? = null,
     /** Репост: какую запись репостят (открыта шторка). */
@@ -417,6 +443,10 @@ data class UiState(
     val notice: String? = null,
     /** Вход на сервер закрыт (вышли с этого устройства на другом) — нужно войти снова. */
     val signedOut: Boolean = false,
+    /** Сервер просит код второго фактора, чтобы войти (карточка входа спросит его). */
+    val twoFactorNeeded: Boolean = false,
+    /** Двухфакторный вход в «Безопасности»; null — ещё не узнали у сервера. */
+    val twoFactor: TwoFactorUi? = null,
 ) {
     /** Кружки историй друзей (свой — отдельно). */
     fun storyCircles(now: Long): List<StoryCircle> =
@@ -457,8 +487,9 @@ data class UiState(
     val activityUnread: Int get() = Activity.unread(activity, activitySeen, blocked)
 
     /** Полка — собирается сама из чек-инов и отметок. */
-    val shelf: Shelf get() = Shelf.build(posts.datedCheckIns(me.id), shelfMarks)
-    val myCheckIns: List<Dated> get() = posts.datedCheckIns(me.id)
+    val shelf: Shelf get() = Shelf.build(myCheckIns, shelfMarks)
+    /** Свои чек-ины и подтверждённые «были вместе». */
+    val myCheckIns: List<Dated> get() = posts.datedCheckIns(me.id, witnessed)
     /** Подборка: kind — «film» или «book». */
     fun recommendations(kind: String, limit: Int = 6, shelf: Shelf = this.shelf): List<Recommendation> {
         // Персональные рекомендации выключены в «Приватности» — ничего не подбираем
@@ -474,7 +505,8 @@ data class UiState(
     val openGroup: Group? get() = groups.firstOrNull { it.id == openGroupId }
     val myGroups: List<Group> get() = groups.filter { it.joined }
     fun postsOf(userId: Int): List<Post> {
-        val own = posts.filter { it.author.id == userId }
+        // Отложенные — не на странице, пока не вышли (они в «Запланированных»)
+        val own = posts.filter { it.author.id == userId && !it.scheduled() }
         val ids = own.map { it.id }.toHashSet()
         return own + personPosts[userId].orEmpty().filter { it.id !in ids }
     }
@@ -513,7 +545,16 @@ data class UiState(
      * Лента без записей тех, кто в чёрном списке, и без записей закрытых
      * профилей тех, кто вам не друг.
      */
-    val feed: List<Post> get() = posts.filter { it.author.id !in blocked && canSee(it.author) }
+    val feed: List<Post> get() = posts.filter { it.author.id !in blocked && canSee(it.author) && !it.scheduled() }
+
+    /** Мои серии — для «Продолжение следует…». */
+    val mySeries: List<SeriesRef> get() = Series.mine(posts, me.id)
+
+    /** Запечатанные капсулы, которые ждут меня. */
+    val sealedForMe: Int get() = capsules.count { it.sealed && it.toId == me.id }
+
+    /** Свои отложенные записи — по времени выхода. */
+    val scheduledPosts: List<Post> get() = posts.filter { it.author.id == me.id && it.scheduled() }.sortedBy { it.publishAt }
     /** Записи человека видны: профиль открыт, вы друзья или это вы. */
     fun canSee(user: User): Boolean = !user.closed || user.id in following || user.id == me.id
 
@@ -522,7 +563,7 @@ data class UiState(
         get() {
             val local = feed
             val ids = local.map { it.id }.toHashSet()
-            return local + olderFeed.filter { it.id !in ids && it.author.id !in blocked && canSee(it.author) }
+            return local + olderFeed.filter { it.id !in ids && it.author.id !in blocked && canSee(it.author) && !it.scheduled() }
         }
 
     /** Прогресс отправки записи или сообщения по ключу очереди (0…1); нет загрузок — null. */
@@ -554,7 +595,7 @@ data class UiState(
             Demo.people.filter { it.id != user.id && it.id !in blocked }
     val myPosts: List<Post> get() = posts.filter { it.author.id == me.id }
     /** Вкладка «Истории» под кружками: свои записи и записи друзей — новые сверху, как и в ленте. */
-    val friendPosts: List<Post> get() = posts.filter { (it.author.id in following || it.author.id == me.id) && it.author.id !in blocked }
+    val friendPosts: List<Post> get() = posts.filter { (it.author.id in following || it.author.id == me.id) && it.author.id !in blocked && !it.scheduled() }
     /** Мои друзья — люди. */
     val friends: List<User> get() = knownPeople.filter { it.id in following }
 
@@ -571,6 +612,7 @@ data class UiState(
         posts.firstOrNull { it.id == id } ?: groups.firstNotNullOfOrNull { g -> g.posts.firstOrNull { it.id == id } }
             ?: olderFeed.firstOrNull { it.id == id } ?: explore.firstOrNull { it.id == id }
             ?: personPosts.values.firstNotNullOfOrNull { l -> l.firstOrNull { it.id == id } }
+            ?: seriesRemote.firstOrNull { it.id == id }
 
     /** «Интересное» без заблокированных и без тех, кто уже в ленте. */
     val exploreVisible: List<Post>
@@ -974,7 +1016,8 @@ class AppViewModel(
             ActivityKind.Live ->
                 if (s.lives.any { it.id == g.targetId && it.live }) watchLive(g.targetId)
                 else g.actors.firstOrNull()?.let { openPerson(it.id) }
-            ActivityKind.Repost, ActivityKind.Tagged ->
+            ActivityKind.CapsuleOpened -> openProfileSection(ProfileSection.Capsules)
+            ActivityKind.Repost, ActivityKind.Tagged, ActivityKind.Witness, ActivityKind.Witnessed, ActivityKind.SeriesPart ->
                 if (s.findPost(g.targetId) != null) _state.update { it.copy(openPostId = g.targetId) } else g.actors.firstOrNull()?.let { openPerson(it.id) }
             ActivityKind.StoryReply, ActivityKind.MissedCall ->
                 g.actors.firstOrNull()?.let { a -> s.chats.firstOrNull { it.peer.id == a.id }?.let { openChat(it.id) } ?: openPerson(a.id) }
@@ -1118,7 +1161,7 @@ class AppViewModel(
     }
 
     /** Новая запись: текст, фото и видео. Пустую (без текста и вложений) не публикуем. */
-    fun publish(text: String, media: List<Attachment> = emptyList(), checkIn: CheckIn? = null, poll: PollDraft? = null, place: SharedPlace? = null) {
+    fun publish(text: String, media: List<Attachment> = emptyList(), checkIn: CheckIn? = null, poll: PollDraft? = null, place: SharedPlace? = null, publishAt: Long = 0, series: SeriesRef? = null) {
         Telemetry.track(AppEvent.PostPublished)
         val trimmed = text.trim()
         val built = poll?.build(nextId++)
@@ -1127,9 +1170,19 @@ class AppViewModel(
         // Отмечать на фото можно только друзей — остальные отметки отбрасываются
         val friendIds = _state.value.following
         val cleanMedia = media.map { a -> if (a.tags.isEmpty()) a else a.copy(tags = a.tags.filter { it.userId in friendIds }.distinctBy { it.userId }) }
+        // «Вместе с» — тоже только друзья; подтверждения ставят они сами
+        @Suppress("NAME_SHADOWING")
+        val checkIn = checkIn?.let { c -> c.copy(with = c.with.filter { it in friendIds && it != _state.value.me.id }.distinct().take(MAX_WITH), witnessed = emptyList()) }
         media.filter { it.isGif }.forEach(::rememberGif)
         // На сервер — через очередь: без сети запись видна сразу и уйдёт, когда сеть появится
-        val draft = Post(nextId++, _state.value.me, trimmed, 0, media = cleanMedia.take(MAX_MEDIA), createdAt = clock(), checkIn = checkIn, poll = built, place = place)
+        // Отложенная: выйдет в publishAt (сервер выпустит сам); чек-ин не откладывается — он про «сейчас»
+        val later = if (checkIn == null && publishAt > clock() + 60_000 && publishAt <= clock() + MAX_SCHEDULE_MS) publishAt else 0L
+        val postId = nextId++
+        // «Продолжение следует»: следующая часть своей серии или новая (номер серии — номер первой части)
+        val part = series?.let { s ->
+            (if (s.id > 0) Series.next(_state.value.posts, _state.value.me.id, s.id) else null) ?: Series.start(postId, s.title)
+        }
+        val draft = Post(postId, _state.value.me, trimmed, 0, media = cleanMedia.take(MAX_MEDIA), createdAt = if (later > 0) later else clock(), checkIn = checkIn, poll = built, place = place, publishAt = later, series = part)
         val key = runCatching { net.queuePost(draft) }.getOrDefault("")
         _state.update { s ->
             val next = s.copy(
@@ -1143,6 +1196,321 @@ class AppViewModel(
         }
         refreshNetCounters()
         kickNet()
+        if (checkIn != null && checkIn.with.isNotEmpty()) demoWitnesses(draft.createdAt, checkIn.with)
+        if (later > 0) {
+            _state.update { it.copy(notice = tf("Выйдет %s", scheduleTitle(later))) }
+            watchSchedule(later)
+        }
+    }
+
+    // ==================== ЧЕРНОВИКИ И ОТЛОЖЕННЫЕ ====================
+
+    /** «Лента с концом»: дочитали до отметки — запомнить (отметка этого запуска остаётся). */
+    fun markFeedSeen() {
+        _state.update { s ->
+            val at = FeedEnd.seenAt(s.feedWithOlder, s.feedSeenAt)
+            if (at == s.feedSeenAt) s else s.copy(feedSeenAt = at)
+        }
+    }
+
+    /** Показать то, что уже видели (под отметкой «Новое закончилось»). */
+    fun showSeenFeed() = _state.update { it.copy(feedShowSeen = true) }
+
+    /** Обновили ленту вручную: всё виденное — под отметку. */
+    fun restartFeedEnd() = _state.update { it.copy(feedMark = it.feedSeenAt, feedShowSeen = false) }
+
+    /** Сохранить черновик (тот же id — заменить). */
+    fun saveDraft(d: PostDraft) {
+        if (d.isEmpty) return
+        _state.update { it.copy(drafts = it.drafts.saved(d.copy(savedAt = clock())), notice = t("Сохранено в черновики")) }
+    }
+
+    fun deleteDraft(id: Long) {
+        _state.update { s -> s.copy(drafts = s.drafts.filterNot { it.id == id }) }
+    }
+
+    /** «завтра в 09:00», «20 дек. 2026 г., 18:30» — когда выйдет запись. */
+    fun scheduleTitle(at: Long): String {
+        val zone = java.time.ZoneId.systemDefault()
+        val moment = java.time.Instant.ofEpochMilli(at).atZone(zone)
+        val today = java.time.Instant.ofEpochMilli(clock()).atZone(zone).toLocalDate()
+        val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(moment)
+        return when (moment.toLocalDate()) {
+            today -> tf("сегодня в %s", time)
+            today.plusDays(1) -> tf("завтра в %s", time)
+            // Дата — как принято на языке интерфейса: «20 дек. 2026 г., 18:30», «Dec 20, 2026, 6:30 PM»
+            else -> java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM, java.time.format.FormatStyle.SHORT)
+                .withLocale(java.util.Locale.forLanguageTag(ru.wishka.memory.i18n.L10n.lang.code.ifEmpty { "ru" })).format(moment)
+        }
+    }
+
+    /** Пока приложение открыто — в момент выхода перерисовать ленты. */
+    private fun watchSchedule(at: Long) {
+        if (!demoReplies) return
+        viewModelScope.launch {
+            delay((at - clock()).coerceAtLeast(0) + 500)
+            _state.update { it.copy(scheduleTick = it.scheduleTick + 1) }
+        }
+    }
+
+    /** Отложенную — опубликовать сейчас. Ещё не дошла до сервера — подождать отправки. */
+    fun publishNow(postId: Long) {
+        val p = _state.value.posts.firstOrNull { it.id == postId && it.author.id == _state.value.me.id && it.publishAt > 0 } ?: return
+        if (p.outboxKey.isNotEmpty() && serverMode) {
+            _state.update { it.copy(notice = t("Запись ещё отправляется — попробуйте через минуту")) }
+            return
+        }
+        val now = clock()
+        _state.update { s -> s.copy(posts = s.posts.map { if (it.id == postId) it.copy(publishAt = 0, createdAt = now) else it }, scheduleTick = s.scheduleTick + 1) }
+        // На сервер — как правка записи (демо-сервер правок не хранит)
+        if (isServerPost(postId)) {
+            runCatching { net.queueCall("PATCH", "/v1/posts/$postId", org.json.JSONObject().put("publishAt", 0), coalesce = "schedule:$postId") }
+            kickNet()
+        }
+    }
+
+    // ==================== ЧЕК-ИН СО СВИДЕТЕЛЕМ ====================
+
+    /**
+     * «Да, были вместе» (confirm) или «Не со мной» в чек-ине друга.
+     * Подтверждённый засчитывается и вам: полка, итоги, общие цели.
+     * «Не со мной» снимает отметку целиком — и подтверждение, если было.
+     */
+    fun witness(postId: Long, confirm: Boolean) {
+        val s0 = _state.value
+        val me = s0.me.id
+        val post = s0.findPost(postId) ?: s0.witnessRequests.firstOrNull { it.id == postId }
+        val credited = s0.witnessed.firstOrNull { it.postId == postId }
+        // Записи может не быть на экране (старая, вне страницы ленты) — тогда хватает засчитанного
+        val c = post?.checkIn
+        if (c == null && credited == null) return
+        if (post != null && (c == null || me !in c.with || post.author.id == me)) return
+        if (confirm && c == null) return
+        if (post != null) updatePost(postId) { p ->
+            val ci = p.checkIn ?: return@updatePost p
+            p.copy(checkIn = if (confirm) ci.copy(witnessed = (ci.witnessed + me).distinct()) else ci.copy(with = ci.with - me, witnessed = ci.witnessed - me))
+        }
+        val credit = c?.asWitness() ?: credited!!.checkIn
+        val authorId = post?.author?.id ?: credited!!.authorId
+        val at = post?.createdAt?.takeIf { it > 0 } ?: credited?.at ?: clock()
+        _state.update { s ->
+            val earlier = s.witnessed.firstOrNull { it.postId == postId }
+            val had = earlier != null
+            // Километры и книги — и в ваши общие цели «Вместе»; передумали — забираем ровно то же
+            val shares = if (confirm && !had) s.together.checkInShares(credit) else emptyMap()
+            s.copy(
+                witnessed = when {
+                    confirm && !had -> s.witnessed + WitnessedCheckIn(postId, authorId, credit, at, shares)
+                    !confirm -> s.witnessed.filterNot { it.postId == postId }
+                    else -> s.witnessed
+                },
+                witnessRequests = s.witnessRequests.filterNot { it.id == postId },
+                together = when {
+                    confirm && !had -> s.together.withShares(shares)
+                    !confirm && earlier != null -> s.together.withdraw(earlier.goals)
+                    else -> s.together
+                },
+                growth = if (confirm && !had) s.growth.logged(GrowthEvent(GrowthEventType.CheckIn, clock(), credit.activity)) else s.growth,
+                notice = if (confirm && !had) t("Засчитано и вам") else s.notice,
+            )
+        }
+        // Встреча подтверждена — капсулы между нами открываются (сервер сделает то же)
+        if (confirm) openCapsulesWith(authorId)
+        // На сервер — через очередь (у своих, ещё не отправленных записей номера нет — их не бывает здесь)
+        if (!serverMode || isServerPost(postId)) {
+            runCatching { net.queueCall(if (confirm) "POST" else "DELETE", "/v1/posts/$postId/witness", null, coalesce = "witness:$postId") }
+            kickNet()
+        }
+    }
+
+    /**
+     * Что ждёт ответа «были вместе?» и кто подтвердил мои чек-ины. С
+     * сервером — при входе и обновлении ленты; демо-сервер тоже умеет.
+     */
+    suspend fun syncWitness() {
+        val waiting = net.api.witnessRequests()
+        val mine = if (serverMode && net.session.userId > 0) {
+            runCatching { net.api.userPosts(net.session.userId, null, 30).items }.getOrDefault(emptyList())
+                .filter { it.checkIn?.with?.isNotEmpty() == true }.associateBy { it.id }
+        } else emptyMap()
+        // Новые запросы — в ленту активности (один раз)
+        val known = _state.value.witnessRequests.map { it.id }.toSet() + _state.value.activity.filter { it.kind == ActivityKind.Witness }.map { it.targetId }
+        waiting.filter { it.id !in known }.forEach { p -> record(ActivityKind.Witness, p.author, p.id, p.checkIn?.let { "${it.emoji} ${it.displayTitle}" }.orEmpty()) }
+        val shown = withLocalMedia(waiting)
+        _state.update { s ->
+            s.copy(
+                witnessRequests = shown.filter { it.author.id !in s.blocked && s.witnessed.none { w -> w.postId == it.id } },
+                posts = if (mine.isEmpty()) s.posts else s.posts.map { p ->
+                    val srv = mine[p.id]?.checkIn
+                    val own = p.checkIn
+                    if (srv == null || own == null) p else p.copy(checkIn = own.copy(with = srv.with, witnessed = srv.witnessed))
+                },
+            )
+        }
+    }
+
+    /**
+     * Отложенные с сервера (запланированы на другом телефоне или до
+     * переустановки): добавить те, которых тут нет; вышедшие — показать в ленте.
+     */
+    suspend fun syncScheduled() {
+        val remote = withLocalMedia(net.api.scheduled())
+        val ids = remote.map { it.id }.toSet()
+        _state.update { s ->
+            val known = s.posts.map { it.id }.toSet()
+            val posts = s.posts.map { p ->
+                // Здесь ещё ждёт, а на сервере уже вышла — время пришло
+                if (p.publishAt > 0 && p.outboxKey.isEmpty() && isServerPost(p.id) && p.id !in ids) p.copy(publishAt = 0) else p
+            } + remote.filter { it.id !in known }
+            if (posts == s.posts) s else s.copy(posts = posts, scheduleTick = s.scheduleTick + 1)
+        }
+        _state.value.scheduledPosts.firstOrNull()?.let { watchSchedule(it.publishAt) }
+    }
+
+    /** Демо: друзья без сервера подтверждают «были вместе» через пару секунд. */
+    private fun demoWitnesses(createdAt: Long, with: List<Int>) {
+        if (!demoReplies) return
+        val demo = with.filter { !isServerPerson(it) }
+        if (demo.isEmpty()) return
+        viewModelScope.launch {
+            for (id in demo) {
+                delay(2_500)
+                val person = Demo.person(id) ?: continue
+                val me = _state.value.me.id
+                val post = _state.value.posts.firstOrNull { it.author.id == me && it.createdAt == createdAt && it.checkIn != null } ?: return@launch
+                _state.update { s ->
+                    s.copy(posts = s.posts.map { p ->
+                        val ci = p.checkIn
+                        if (p.id != post.id || ci == null || id !in ci.with) p else p.copy(checkIn = ci.copy(witnessed = (ci.witnessed + id).distinct()))
+                    })
+                }
+                record(ActivityKind.Witnessed, person, post.id, post.checkIn?.let { "${it.emoji} ${it.displayTitle}" }.orEmpty())
+                notify(Nudges.witnessed(person, post.id))
+                openCapsulesWith(id)
+            }
+        }
+    }
+
+    // ==================== «КАПСУЛЫ ВСТРЕЧИ» ====================
+
+    /**
+     * Запечатать послание другу до следующей встречи. null — получилось;
+     * иначе — почему нет.
+     */
+    fun sealCapsule(friendId: Int, text: String): String? {
+        val s = _state.value
+        val clean = text.trim().take(Capsules.MAX_TEXT)
+        if (clean.isEmpty()) return t("Напишите, что положить в капсулу")
+        if (friendId !in s.friends.map { it.id }) return t("Капсулу можно оставить только другу")
+        if (!Capsules.canSeal(s.capsules, s.me.id, friendId)) return tf("Не больше %s запечатанных капсул одному человеку", Capsules.MAX_SEALED)
+        val toServer = serverMode && isServerPerson(friendId)
+        val c = Capsule(nextId++, s.me.id, friendId, clock(), text = clean, pending = toServer)
+        _state.update { it.copy(capsules = listOf(c) + it.capsules, notice = t("Капсула запечатана — откроется, когда встретитесь")) }
+        if (toServer) {
+            runCatching { net.queueCall("POST", "/v1/capsules", org.json.JSONObject().put("to", Directory.remote(friendId)).put("text", clean), coalesce = "capsule:${c.id}") }
+            kickNet()
+        }
+        return null
+    }
+
+    /** Удалить: свою — в любой момент, полученную — после того как открылась. */
+    fun deleteCapsule(id: Long) {
+        val s = _state.value
+        val c = s.capsules.firstOrNull { it.id == id } ?: return
+        if (c.fromId != s.me.id && c.sealed) return
+        _state.update { st -> st.copy(capsules = st.capsules.filterNot { it.id == id }) }
+        // Ещё не дошедшую сервер не знает (её отправку отменить нельзя — уберём при сверке)
+        if (serverMode && !c.pending) {
+            runCatching { net.queueCall("DELETE", "/v1/capsules/$id", null, coalesce = "capsule-del:$id") }
+            kickNet()
+        }
+    }
+
+    /** Встреча с другом подтверждена: открыть капсулы между нами (обе стороны). */
+    private fun openCapsulesWith(friendId: Int) {
+        val s = _state.value
+        val (next, opened) = Capsules.open(s.capsules, s.me.id, friendId, clock())
+        if (opened == 0) return
+        _state.update { it.copy(capsules = next, notice = t("Вы встретились — капсулы открылись ✦")) }
+        record(ActivityKind.CapsuleOpened, personById(friendId), 0, "", opened)
+    }
+
+    /** Капсулы с сервера: он главный. Открылись, пока нас не было, — в колокольчик. */
+    suspend fun syncCapsules() {
+        val remote = net.api.capsules()
+        val before = _state.value.capsules
+        Capsules.newlyOpened(before, remote).groupBy { it.peer(_state.value.me.id) }.forEach { (peer, list) ->
+            record(ActivityKind.CapsuleOpened, personById(peer), 0, "", list.size)
+        }
+        // Ещё не дошедшие до сервера — оставить, пока сервер не вернёт такую же; локальные (демо-друзьям) — тоже
+        _state.update { s ->
+            val waiting = s.capsules.filter { c ->
+                (c.pending && remote.none { r -> r.text == c.text && r.toId == c.toId }) || (!c.pending && !isServerPerson(c.peer(s.me.id)))
+            }
+            s.copy(capsules = (waiting + remote).sortedByDescending { it.createdAt })
+        }
+    }
+
+    /** Человек по номеру: друг, демо или знакомый с сервера. */
+    private fun personById(id: Int): User? =
+        _state.value.friends.firstOrNull { it.id == id } ?: Demo.person(id) ?: Directory.get(id)
+
+    // ==================== «ПРОДОЛЖЕНИЕ СЛЕДУЕТ» ====================
+
+    /** Открыть серию: части по порядку; с сервера — те, что есть только там. */
+    fun openSeries(id: Long) {
+        _state.update { it.copy(openSeriesId = id, seriesRemote = emptyList()) }
+        if (!isServerPost(id) || !demoReplies) return
+        viewModelScope.launch {
+            runCatching { net.api.series(id) }.onSuccess { (parts, following) ->
+                val shown = withLocalMedia(parts)
+                _state.update { s ->
+                    if (s.openSeriesId != id) s else s.copy(
+                        seriesRemote = shown,
+                        // Сервер помнит, жду ли я — телефон мог забыть (переустановка)
+                        seriesKnown = when {
+                            following && id !in s.seriesKnown -> s.seriesKnown + (id to (shown.maxOfOrNull { it.series?.part ?: 0 } ?: 0))
+                            !following && id in s.seriesKnown && shown.none { it.author.id == s.me.id } -> s.seriesKnown - id
+                            else -> s.seriesKnown
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeSeries() = _state.update { it.copy(openSeriesId = null, seriesRemote = emptyList()) }
+
+    /** «Ждать продолжения»: о новой части скажет колокольчик (и пуш с сервера). */
+    fun toggleSeriesFollow(id: Long) {
+        val s = _state.value
+        val on = id !in s.seriesKnown
+        val parts = Series.parts(s.posts + s.olderFeed + s.seriesRemote, id)
+        if (parts.any { it.author.id == s.me.id }) return
+        val last = parts.maxOfOrNull { it.series?.part ?: 0 } ?: 0
+        _state.update { st ->
+            st.copy(
+                seriesKnown = if (on) st.seriesKnown + (id to last) else st.seriesKnown - id,
+                notice = if (on) t("Скажем, когда выйдет продолжение") else st.notice,
+            )
+        }
+        if (isServerPost(id)) {
+            runCatching { net.queueCall(if (on) "PUT" else "DELETE", "/v1/series/$id/follow", org.json.JSONObject(), coalesce = "series:$id") }
+            kickNet()
+        }
+    }
+
+    /** Вышли новые части серий, которых я жду — в колокольчик (один раз каждая). */
+    private fun noticeSeriesParts() {
+        val s = _state.value
+        if (s.seriesKnown.isEmpty()) return
+        val (fresh, known) = Series.fresh(s.posts + s.olderFeed, s.me.id, s.seriesKnown)
+        if (fresh.isEmpty()) return
+        _state.update { it.copy(seriesKnown = known) }
+        fresh.forEach { p ->
+            val sr = p.series ?: return@forEach
+            record(ActivityKind.SeriesPart, p.author, p.id, "${sr.part} · ${sr.title}")
+        }
     }
 
     private fun echoFor(c: CheckIn, before: UiState, after: UiState): CheckInEcho {
@@ -2345,12 +2713,20 @@ class AppViewModel(
     private var serverSignIn: Job? = null
 
     /**
+     * Пароль, с которым сервер ответил «нужен код»: держим только в памяти,
+     * пока человек не введёт код из приложения-аутентификатора.
+     */
+    private var secondFactorPassword: String? = null
+
+    /**
      * Плашка «Войдите на сервер»: пароль спрашивается один раз (телефон хранит
      * только его отпечаток). Неверный пароль на сервер не уходит — иначе
      * сервер завёл бы аккаунт с ним.
      */
-    fun signInToServer(password: String) {
+    fun signInToServer(typed: String, code: String? = null) {
         if (serverSignIn?.isActive == true) return
+        // Второй шаг двухфакторного входа: пароль уже проверен — хватит кода
+        val password = typed.ifEmpty { secondFactorPassword.orEmpty() }
         serverSignIn = viewModelScope.launch {
             // Проверка пароля нарочно медленная (PBKDF2) — не в главном потоке
             val ok = password.isNotEmpty() && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { passwordCheck(password) }
@@ -2359,7 +2735,8 @@ class AppViewModel(
                 return@launch
             }
             net.session.clear()
-            runCatching { startSessionNow(_state.value.me.handle, password, fresh = false) }
+            runCatching { startSessionNow(_state.value.me.handle, password, fresh = false, code = code) }
+            if (_state.value.twoFactorNeeded) return@launch
             if (_state.value.signedOut || !net.session.signedIn) _state.update { it.copy(notice = t("Не получилось — проверьте сеть")) }
             else {
                 _state.update { it.copy(notice = t("Готово — вы на сервере")) }
@@ -2428,7 +2805,7 @@ class AppViewModel(
         viewModelScope.launch { runCatching { startSessionNow(login, password, fresh) } }
     }
 
-    suspend fun startSessionNow(login: String, password: String?, fresh: Boolean) {
+    suspend fun startSessionNow(login: String, password: String?, fresh: Boolean, code: String? = null) {
         suspend fun register(): Boolean = !password.isNullOrEmpty() && try {
             net.api.register(login, password, _state.value.me.name, deviceName, "android")
             true
@@ -2436,13 +2813,24 @@ class AppViewModel(
             false
         }
         suspend fun signIn(): Boolean = try {
-            net.signIn(login, password.orEmpty(), deviceName, "android")
+            net.signIn(login, password.orEmpty(), deviceName, "android", code)
+            secondFactorPassword = null
+            // Вошли: карточку входа убрать сразу — даже если профиль дальше не придёт
+            _state.update { it.copy(twoFactorNeeded = false, signedOut = false) }
             true
         } catch (e: NetError) {
-            // Настоящий сервер этот аккаунт ещё не знает (заведён на телефоне) — завести там
-            val registered = e.kind == NetError.Kind.Auth && register()
-            if (!registered && (e.kind == NetError.Kind.Auth || e.kind == NetError.Kind.Client)) _state.update { it.copy(signedOut = true) }
-            registered
+            // Двухфакторный вход: пароль верный, нужен код. Заводить аккаунт заново
+            // нельзя (он есть) — спросим код в карточке входа; пароль подождёт в памяти
+            if (e.secondFactor) {
+                secondFactorPassword = password
+                _state.update { it.copy(signedOut = true, twoFactorNeeded = true, notice = if (code.isNullOrBlank()) it.notice else t("Код не подходит")) }
+                false
+            } else {
+                // Настоящий сервер этот аккаунт ещё не знает (заведён на телефоне) — завести там
+                val registered = e.kind == NetError.Kind.Auth && register()
+                if (!registered && (e.kind == NetError.Kind.Auth || e.kind == NetError.Kind.Client)) _state.update { it.copy(signedOut = true) }
+                registered
+            }
         }
         if (!net.session.signedIn && !signIn()) return
         // Свой номер — сразу: даже если профиль дальше не придёт, свои записи останутся своими
@@ -2477,6 +2865,7 @@ class AppViewModel(
             runCatching { syncChats() }
             runCatching { syncPersonal() }
             runCatching { syncFollows() }
+            runCatching { syncCapsules() }
             runCatching { syncStories() }
             // «Актуальное»: сначала с сервера, потом — изменения, сделанные без входа
             if (runCatching { syncMyHighlights() }.isSuccess) pushHighlights()
@@ -2579,6 +2968,74 @@ class AppViewModel(
         }
     }
 
+    // ==================== ДВУХФАКТОРНЫЙ ВХОД ====================
+
+    /** Понятная фраза вместо ошибки сервера. */
+    private fun twoFactorError(e: NetError, password: Boolean): String = when {
+        e.code == 429 -> t("Слишком много попыток — подождите 15 минут")
+        e.code == 403 -> if (password) t("Пароль или код не подходит") else t("Код не подходит — проверьте время на телефоне")
+        e.kind == NetError.Kind.Offline -> t("Нет сети — попробуйте позже")
+        else -> t("Не получилось — проверьте сеть")
+    }
+
+    private fun twoFactorStep(work: suspend (TwoFactorUi) -> TwoFactorUi, password: Boolean = true) {
+        if (!demoReplies) return
+        viewModelScope.launch { twoFactorStepNow(work, password) }
+    }
+
+    private suspend fun twoFactorStepNow(work: suspend (TwoFactorUi) -> TwoFactorUi, password: Boolean = true) {
+        val now = _state.value.twoFactor ?: TwoFactorUi()
+        _state.update { it.copy(twoFactor = now.copy(busy = true, error = null)) }
+        val next = try { work(now) } catch (e: NetError) {
+            if (e.kind == NetError.Kind.Auth && e.code == 401) _state.update { it.copy(signedOut = true) }
+            now.copy(error = twoFactorError(e, password))
+        }
+        _state.update { it.copy(twoFactor = next.copy(busy = false)) }
+    }
+
+    /** Узнать у сервера, включён ли (при открытии «Безопасности»). */
+    fun loadTwoFactor() = twoFactorStep({ ui -> net.api.twoFactorStatus().let { ui.copy(enabled = it.enabled, recoveryLeft = it.recoveryLeft) } })
+
+    suspend fun loadTwoFactorNow() = twoFactorStepNow({ ui -> net.api.twoFactorStatus().let { ui.copy(enabled = it.enabled, recoveryLeft = it.recoveryLeft) } })
+
+    /** Шаг 1: по паролю — секрет для приложения-аутентификатора. */
+    fun startTwoFactor(password: String) = twoFactorStep({ startTwoFactorNow(it, password) })
+
+    suspend fun startTwoFactorNow(ui: TwoFactorUi, password: String): TwoFactorUi {
+        val (secret, uri) = net.api.twoFactorSetup(password)
+        return ui.copy(setupSecret = secret, setupUri = uri)
+    }
+
+    /** Шаг 2: код из приложения — включено; резервные коды показать один раз. */
+    fun confirmTwoFactor(code: String) = twoFactorStep({ confirmTwoFactorNow(it, code) }, password = false)
+
+    suspend fun confirmTwoFactorNow(ui: TwoFactorUi, code: String): TwoFactorUi {
+        val recovery = net.api.twoFactorEnable(code)
+        return ui.copy(enabled = true, recoveryLeft = recovery.size, setupSecret = "", setupUri = "", recovery = recovery)
+    }
+
+    fun disableTwoFactor(password: String, code: String) = twoFactorStep({ disableTwoFactorNow(it, password, code) })
+
+    suspend fun disableTwoFactorNow(ui: TwoFactorUi, password: String, code: String): TwoFactorUi {
+        net.api.twoFactorDisable(password, code)
+        return TwoFactorUi(enabled = false)
+    }
+
+    fun newRecoveryCodes(password: String, code: String) = twoFactorStep({ ui ->
+        val recovery = net.api.twoFactorRecovery(password, code)
+        ui.copy(recoveryLeft = recovery.size, recovery = recovery)
+    })
+
+    /** Резервные коды сохранили — убрать с экрана. */
+    fun dismissRecoveryCodes() {
+        _state.update { s -> s.copy(twoFactor = s.twoFactor?.copy(recovery = emptyList())) }
+    }
+
+    /** Передумали настраивать — секрет с экрана убрать (на сервере он не включится без кода). */
+    fun cancelTwoFactorSetup() {
+        _state.update { s -> s.copy(twoFactor = s.twoFactor?.copy(setupSecret = "", setupUri = "", error = null)) }
+    }
+
     fun revokeDevice(id: String) {
         if (!demoReplies) return
         viewModelScope.launch { revokeDeviceNow(id) }
@@ -2625,7 +3082,12 @@ class AppViewModel(
         val me = _state.value.me.id
         _state.update { s ->
             s.copy(
-                posts = s.posts.map { p -> posts[p.id]?.takeIf { p.author.id == me }?.let { p.copy(id = it, outboxKey = "") } ?: p },
+                posts = s.posts.map { p ->
+                    val moved = posts[p.id]?.takeIf { p.author.id == me }?.let { p.copy(id = it, outboxKey = "") } ?: p
+                    // Серия, начатая этой записью, — тоже с номером сервера
+                    val sr = moved.series
+                    if (sr != null && p.author.id == me && posts.containsKey(sr.id)) moved.copy(series = sr.copy(id = posts.getValue(sr.id))) else moved
+                },
                 stories = s.stories.map { st -> stories[st.id]?.takeIf { st.authorId == me }?.let { st.copy(id = it) } ?: st },
                 // В «Актуальном» — тоже номер сервера
                 highlights = if (stories.isEmpty()) s.highlights else s.highlights.map { h ->
@@ -2733,6 +3195,7 @@ class AppViewModel(
                 feedPaging = FeedPaging(p.loading, p.end, p.fromCache, p.cachedAt, p.error?.kind),
             )
         }
+        noticeSeriesParts()
     }
 
     /** Какие файлы с сервера уже качаются — чтобы не дважды. */
@@ -2928,6 +3391,8 @@ class AppViewModel(
 
     /** Потянули ленту вниз: заново с сервера. */
     fun refreshFeed() {
+        // Дочитанное — под отметку «Новое закончилось»
+        restartFeedEnd()
         if (!demoReplies) return
         viewModelScope.launch { refreshFeedNow() }
     }
@@ -2937,7 +3402,10 @@ class AppViewModel(
         feedPager.refresh()
         publishFeed()
         refreshNetCounters()
+        runCatching { syncWitness() }
         if (serverMode) {
+            runCatching { syncScheduled() }
+            runCatching { syncCapsules() }
             runCatching { syncStories() }
             runCatching { syncLives() }
             refreshExplore()
@@ -4518,6 +4986,11 @@ class AppViewModel(
         _state.update { it.copy(openPostId = null) }
     }
 
+    /** Открыть запись поверх экрана (часть серии): лист серии закрывается, её части остаются под рукой. */
+    fun openPost(id: Long) {
+        _state.update { it.copy(openPostId = id, openSeriesId = null, activityOpen = false, searchOpen = false) }
+    }
+
     // ==================== ГРУППЫ ====================
 
     /** Группа поверх вкладки; из раздела профиля «назад» вернёт в него. */
@@ -5346,6 +5819,7 @@ class AppViewModel(
                 else openRecap(RecapPeriod.Month, ((today.year * 12 + today.monthValue) - (year * 12 + month)).coerceAtLeast(0))
             }
             NudgeTarget.Requests -> openProfileSection(ProfileSection.Requests)
+            NudgeTarget.Capsules -> openProfileSection(ProfileSection.Capsules)
             NudgeTarget.Prism -> {
                 selectTab(Tab.Prism)
                 if (_state.value.prisms.any { it.id == nudge.targetId }) _state.update { it.copy(prismStartId = nudge.targetId) }
@@ -5375,7 +5849,7 @@ class AppViewModel(
 
     /** Итоги за период: прошлый (законченный) или текущий месяц, год. */
     fun recap(period: RecapPeriod, year: Int, month: Int): Recap =
-        _state.value.let { Recap.compute(it.me, it.posts, it.prisms, period, year, month) }
+        _state.value.let { Recap.compute(it.me, it.posts, it.prisms, period, year, month, witnessed = it.witnessed) }
 
     /**
      * В начале месяца — уведомление об итогах прошлого (если было что
@@ -5842,6 +6316,11 @@ class AppViewModel(
             searchHistory = it.searchHistory,
             stories = it.stories, seenStories = it.seenStories, closeFriends = it.closeFriends,
             highlights = it.highlights, callLog = it.callLog,
+            witnessed = it.witnessed,
+            drafts = it.drafts,
+            feedSeenAt = it.feedSeenAt,
+            capsules = it.capsules,
+            seriesKnown = it.seriesKnown,
         )
     }
 
@@ -5899,6 +6378,13 @@ class AppViewModel(
                 closeFriends = snapshot.closeFriends,
                 highlights = snapshot.highlights,
                 callLog = snapshot.callLog,
+                witnessed = snapshot.witnessed,
+                drafts = snapshot.drafts,
+                feedSeenAt = snapshot.feedSeenAt,
+                capsules = snapshot.capsules,
+                seriesKnown = snapshot.seriesKnown,
+                feedMark = snapshot.feedSeenAt,
+                feedShowSeen = false,
             ).withMe(s.me)
         }
         ensurePersonal()
@@ -5948,6 +6434,21 @@ fun messagePreview(message: Message): String {
     }
 }
 
+/**
+ * Двухфакторный вход — что показывает «Безопасность». setup — секрет и
+ * ссылка otpauth:// (идёт настройка); recovery — новые резервные коды,
+ * показываются один раз; error — что не получилось.
+ */
+data class TwoFactorUi(
+    val enabled: Boolean = false,
+    val recoveryLeft: Int = 0,
+    val setupSecret: String = "",
+    val setupUri: String = "",
+    val recovery: List<String> = emptyList(),
+    val busy: Boolean = false,
+    val error: String? = null,
+)
+
 /** Сохраняемая часть состояния. */
 data class Snapshot(
     val posts: List<Post>,
@@ -5992,6 +6493,11 @@ data class Snapshot(
     val closeFriends: Set<Int> = emptySet(),
     val highlights: List<Highlight> = emptyList(),
     val callLog: List<CallRecord> = emptyList(),
+    val witnessed: List<WitnessedCheckIn> = emptyList(),
+    val drafts: List<PostDraft> = emptyList(),
+    val feedSeenAt: Long = 0,
+    val capsules: List<Capsule> = emptyList(),
+    val seriesKnown: Map<Long, Int> = emptyMap(),
 )
 
 /** Переключить «нравится» у комментария с номером commentId. */

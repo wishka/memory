@@ -56,9 +56,36 @@ final class Api {
         return r
     }
 
+    /// Обновление токенов, которое уже идёт: параллельные 401 ждут его, а не
+    /// шлют свой запрос. Токен обновления одноразовый — второй запрос с тем же
+    /// токеном получил бы 401, и сессия стёрлась бы (человека выкинуло бы из аккаунта).
+    private let refreshGate = NSLock()
+    private var refreshing: Task<Bool, Error>?
+
     /// Новая пара токенов по токену обновления. false — не вышло (вышли с этого устройства).
     @discardableResult
     func refreshTokens() async throws -> Bool {
+        let task = joinRefresh()
+        defer { finishRefresh(task) }
+        return try await task.value
+    }
+
+    private func joinRefresh() -> Task<Bool, Error> {
+        refreshGate.lock()
+        defer { refreshGate.unlock() }
+        if let running = refreshing { return running }
+        let task = Task { try await self.renewTokens() }
+        refreshing = task
+        return task
+    }
+
+    private func finishRefresh(_ task: Task<Bool, Error>) {
+        refreshGate.lock()
+        if refreshing == task { refreshing = nil }
+        refreshGate.unlock()
+    }
+
+    private func renewTokens() async throws -> Bool {
         guard let s = session, let token = s.refresh else { return false }
         let body: JSONObject = ["refresh": token]
         let request = HttpRequest(method: "POST", path: "/v1/auth/refresh", body: Json.data(body), contentType: Self.json)
@@ -72,15 +99,46 @@ final class Api {
         return true
     }
 
+    // MARK: - Двухфакторный вход (docs/API.md)
+
+    /// Включён ли и сколько осталось резервных кодов.
+    func twoFactorStatus() async throws -> (enabled: Bool, recoveryLeft: Int) {
+        let o = try await getJson("/v1/me/2fa")
+        return (Json.bool(o, "enabled"), Json.int(o, "recoveryLeft"))
+    }
+
+    /// Шаг 1: по паролю — секрет (base32) и ссылка otpauth:// для приложения-аутентификатора.
+    func twoFactorSetup(password: String) async throws -> (secret: String, uri: String) {
+        let o = try await sendJson("POST", "/v1/me/2fa/setup", ["password": password], key: nil)
+        return (Json.string(o, "secret"), Json.string(o, "uri"))
+    }
+
+    /// Шаг 2: код из приложения — включено; ответ — резервные коды (показать один раз).
+    func twoFactorEnable(code: String) async throws -> [String] {
+        let o = try await sendJson("POST", "/v1/me/2fa/enable", ["code": code.trimmingCharacters(in: .whitespaces)], key: nil)
+        return Json.strings(o, "recovery")
+    }
+
+    func twoFactorDisable(password: String, code: String) async throws {
+        _ = try await sendJson("POST", "/v1/me/2fa/disable", ["password": password, "code": code.trimmingCharacters(in: .whitespaces)], key: nil)
+    }
+
+    func twoFactorRecovery(password: String, code: String) async throws -> [String] {
+        let o = try await sendJson("POST", "/v1/me/2fa/recovery", ["password": password, "code": code.trimmingCharacters(in: .whitespaces)], key: nil)
+        return Json.strings(o, "recovery")
+    }
+
     // MARK: - Вход и устройства
 
-    /// Войти: логин, пароль, это устройство («iPhone», «ios»).
-    func signIn(login: String, password: String, device: String, platform: String) async throws {
+    /// Войти: логин, пароль, это устройство («iPhone», «ios»). code — двухфакторный
+    /// вход: 6 цифр из приложения-аутентификатора или резервный код; нужен — NetError.secondFactor.
+    func signIn(login: String, password: String, device: String, platform: String, code: String? = nil) async throws {
         let deviceJson: JSONObject = ["name": device, "platform": platform]
         var body: JSONObject = [:]
         body["login"] = login
         body["password"] = password
         body["device"] = deviceJson
+        if let code, !code.trimmingCharacters(in: .whitespaces).isEmpty { body["code"] = code.trimmingCharacters(in: .whitespaces) }
         let request = HttpRequest(method: "POST", path: "/v1/auth/login", body: Json.data(body), contentType: Self.json)
         let r = try await call(request)
         let tokens = try parse(r)
@@ -417,6 +475,28 @@ final class Api {
         return saved
     }
 
+    /// Чек-ины друзей, где меня отметили «вместе с», а я ещё не ответил.
+    func witnessRequests() async throws -> [Post] {
+        posts(try await getJson("/v1/me/witness")).items
+    }
+
+    /// Мои отложенные записи — ещё не вышли, видны только мне.
+    func scheduled() async throws -> [Post] {
+        posts(try await getJson("/v1/me/scheduled")).items
+    }
+
+    /// Серия целиком: части, которые мне видны, по порядку; жду ли продолжения.
+    func series(_ id: Int64) async throws -> (posts: [Post], following: Bool) {
+        let o = try await getJson("/v1/series/\(id)")
+        return (posts(o).items, Json.bool(o, "following"))
+    }
+
+    /// «Капсулы встречи»: отправленные и полученные (запечатанные мне — без текста).
+    func capsules() async throws -> [MeetingCapsule] {
+        let o = try await getJson("/v1/capsules")
+        return Json.objects(o, "items").compactMap { ApiCodec.capsuleOf($0) }
+    }
+
     func like(_ postId: Int64, liked: Bool, key: String) async throws {
         _ = try await sendJson(liked ? "PUT" : "DELETE", "/v1/posts/\(postId)/like", [:], key: key)
     }
@@ -602,6 +682,8 @@ struct ApiCodec {
         o["rating"] = c.rating
         o["status"] = c.status
         o["minutes"] = c.minutes
+        o["with"] = c.with.map { Directory.remote($0) }
+        o["witnessed"] = c.witnessed.map { Directory.remote($0) }
         return o
     }
 
@@ -614,7 +696,15 @@ struct ApiCodec {
         c.rating = Json.int(o, "rating")
         c.status = Json.string(o, "status")
         c.minutes = Json.int(o, "minutes")
+        // Свой номер на сервере — это я
+        c.with = uniqueIds(Json.ints(o, "with"))
+        c.witnessed = uniqueIds(Json.ints(o, "witnessed"))
         return c
+    }
+
+    private func uniqueIds(_ raw: [Int]) -> [Int] {
+        var seen = Set<Int>()
+        return raw.map { Directory.local($0) }.filter { $0 != 0 && seen.insert($0).inserted }
     }
 
     private func pollJson(_ p: Poll) -> JSONObject {
@@ -944,6 +1034,10 @@ struct ApiCodec {
         o["place"] = p.place.map { placeJson($0) as Any } ?? NSNull()
         o["outboxKey"] = p.outboxKey
         o["commentsOff"] = p.commentsOff
+        o["publishAt"] = Json.ms(p.publishAt)
+        o["series"] = p.series.map { s -> Any in
+            ["id": s.id, "title": s.title, "part": s.part, "following": s.following] as JSONObject
+        } ?? NSNull()
         o["checkIn"] = p.checkIn.map { checkInJson($0) as Any } ?? NSNull()
         o["poll"] = p.poll.map { pollJson($0) as Any } ?? NSNull()
         o["media"] = p.media.map { attachmentJson($0) }
@@ -954,6 +1048,8 @@ struct ApiCodec {
     func postOf(_ o: JSONObject) -> Post? {
         guard o["id"] != nil, o["author"] != nil, o["text"] is String else { return nil }
         Directory.remember(Json.object(o, "authorInfo"))
+        // Отмеченные «вместе с» — чтобы показать их имена
+        Json.objects(o, "withInfo").forEach { Directory.remember($0) }
         var p = Post(id: Json.long(o, "id"), author: person(Json.int(o, "author")),
                      text: Json.string(o, "text"), minutesAgo: Json.int(o, "minutesAgo"))
         p.artSeed = Json.isNull(o, "artSeed") ? nil : Json.int(o, "artSeed")
@@ -971,6 +1067,11 @@ struct ApiCodec {
         p.place = Json.object(o, "place").map { placeOf($0) }
         p.outboxKey = Json.string(o, "outboxKey")
         p.commentsOff = Json.bool(o, "commentsOff")
+        p.publishAt = Json.date(Json.long(o, "publishAt"))
+        p.series = Json.object(o, "series").flatMap { s -> SeriesRef? in
+            let id = Json.long(s, "id")
+            return id > 0 ? SeriesRef(id: id, title: Json.string(s, "title"), part: max(1, Json.int(s, "part")), following: Json.bool(s, "following")) : nil
+        }
         return p
     }
 
@@ -1105,5 +1206,22 @@ struct ApiCodec {
         p.hideOffensive = Json.bool(o, "hideOffensive", true)
         p.hideSpam = Json.bool(o, "hideSpam", true)
         return p
+    }
+}
+
+extension ApiCodec {
+    /// Капсула с сервера: from и to — номера на сервере (свой — это я); текста нет — запечатана и не моя.
+    static func capsuleOf(_ o: JSONObject) -> MeetingCapsule? {
+        _ = Directory.remember(Json.object(o, "peerInfo"))
+        let id = Json.long(o, "id")
+        guard id > 0 else { return nil }
+        return MeetingCapsule(
+            id: id,
+            fromId: Directory.local(Json.int(o, "from")),
+            toId: Directory.local(Json.int(o, "to")),
+            createdAt: Json.date(Json.long(o, "createdAt")) ?? Date(),
+            openedAt: Json.date(Json.long(o, "openedAt")),
+            text: o["text"] as? String
+        )
     }
 }

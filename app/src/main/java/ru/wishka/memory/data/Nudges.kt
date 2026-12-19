@@ -9,7 +9,7 @@ enum class NudgeKind { Friends, Groups, Reactions, Follows, Messages, Recap, Pri
 
 /** Куда ведёт нажатие на уведомление. */
 /** Requests — раздел «Заявки в друзья» в профиле. */
-enum class NudgeTarget { Post, Group, Person, Chat, Recap, Requests, Together, Prism }
+enum class NudgeTarget { Post, Group, Person, Chat, Recap, Requests, Together, Prism, Capsules }
 
 /**
  * Персональное уведомление: не «Вы давно не заходили», а что именно
@@ -135,6 +135,20 @@ object Nudges {
     /** Комментарий к вашей записи — пуш с сервера (сама запись может быть не на телефоне). */
     fun commentedOn(person: User, postId: Long, text: String): Nudge =
         Nudge(NudgeKind.Reactions, person.name, tf(g(person, "%s прокомментировал: %s", "%s прокомментировала: %s"), firstName(person), text.take(80)), NudgeTarget.Post, postId)
+
+    /** Друг отметил меня «вместе с» в чек-ине: подтвердить? */
+    fun witnessAsk(person: User, postId: Long, what: String): Nudge = Nudge(
+        NudgeKind.Friends, person.name,
+        tf(g(person, "%s отметил, что вы были вместе", "%s отметила, что вы были вместе"), firstName(person)) + if (what.isNotBlank()) " · ${what.take(60)}" else "",
+        NudgeTarget.Post, postId,
+    )
+
+    /** Друг подтвердил «были вместе» в моём чек-ине. */
+    fun witnessed(person: User, postId: Long): Nudge = Nudge(
+        NudgeKind.Reactions, person.name,
+        tf(g(person, "%s подтвердил: вы были вместе", "%s подтвердила: вы были вместе"), firstName(person)),
+        NudgeTarget.Post, postId,
+    )
 
     /** Заявка в друзья ко мне; common — общие интересы, если есть. */
     fun followRequest(person: User, common: List<String>) = Nudge(
@@ -268,6 +282,12 @@ object Nudges {
             "message" -> message(actor, body.ifEmpty { t("Новое сообщение") }, data["chatId"]?.toIntOrNull() ?: 0)
             "new_follower" -> newFollower(actor)
             "comment" -> commentedOn(actor, data["postId"]?.toLongOrNull() ?: 0, body)
+            "witness" -> witnessAsk(actor, data["postId"]?.toLongOrNull() ?: 0, body)
+            "witnessed" -> witnessed(actor, data["postId"]?.toLongOrNull() ?: 0)
+            // «Продолжение следует»: body — «2 · Дом у озера»
+            "series" -> Nudge(NudgeKind.Friends, actor.name, tf(g(actor, "%s выложил продолжение «%s»", "%s выложила продолжение «%s»"), firstName(actor), body.substringAfter(" · ")), NudgeTarget.Post, data["postId"]?.toLongOrNull() ?: 0)
+            "capsule_sealed" -> Nudge(NudgeKind.Friends, actor.name, tf(g(actor, "%s оставил вам капсулу встречи — откроется, когда увидитесь", "%s оставила вам капсулу встречи — откроется, когда увидитесь"), firstName(actor)), NudgeTarget.Capsules)
+            "capsule_open" -> Nudge(NudgeKind.Friends, actor.name, tf("Вы встретились с %s — капсулы открылись ✦", firstName(actor)), NudgeTarget.Capsules)
             // Звонят: нажатие открывает приложение — звонок там уже на экране
             "call" -> incomingCall(actor, data["video"] == "1")
             "missed_call" -> missedCall(actor, data["video"] == "1", 0)

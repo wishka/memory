@@ -135,6 +135,23 @@ struct ProfileScreen: View {
                             }
                             .buttonStyle(.plain)
                             FadeLine().padding(.horizontal, 16)
+                            // «Капсулы встречи» и «Созвездие» — свои моменты с людьми
+                            Button { model.openProfileSection(.capsules) } label: {
+                                SettingRow(icon: .gift, title: t("Капсулы встречи")) {
+                                    Text("\(state.capsules.count)").textStyle(.bodySmall, state.sealedForMe > 0 ? Palette.lilac : Palette.mist)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            FadeLine().padding(.horizontal, 16)
+                            Button { model.openProfileSection(.constellation) } label: {
+                                SettingRow(icon: .award, title: t("Созвездие")) {
+                                    Text("\(state.friends.count)").textStyle(.bodySmall, Palette.mist)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            FadeLine().padding(.horizontal, 16)
                             Button { model.openProfileSection(.music) } label: {
                                 SettingRow(icon: .music, title: t("Моя музыка")) {
                                     Text("\(state.tracks.count)").textStyle(.bodySmall, Palette.mist)

@@ -118,6 +118,10 @@ struct MainScreen: View {
         .fullScreenCover(isPresented: watchingLive) {
             LiveCover(model: model)
         }
+        // «Продолжение следует»: части серии — шторкой
+        .sheet(isPresented: seriesShown) {
+            if let id = model.state.openSeriesId { SeriesSheet(model: model, id: id) }
+        }
         // Правка своей записи — шторкой
         .sheet(item: editingPost) { post in
             EditPostSheet(model: model, post: post)
@@ -228,7 +232,9 @@ struct MainScreen: View {
                 }
             },
             onPerson: { model.openPerson($0) },
-            onUntagMe: { model.untagMe($0.id) }
+            onUntagMe: { model.untagMe($0.id) },
+            onWitness: { post, yes in model.witness(post.id, confirm: yes) },
+            onSeries: { model.openSeries($0) }
         )
     }
 
@@ -310,6 +316,13 @@ struct MainScreen: View {
         Binding(
             get: { model.state.editingPostId.flatMap { model.state.findPost($0) } },
             set: { if $0 == nil && model.state.editingPostId != nil { model.cancelEdit() } }
+        )
+    }
+
+    private var seriesShown: Binding<Bool> {
+        Binding(
+            get: { model.state.openSeriesId != nil },
+            set: { if !$0 { model.closeSeries() } }
         )
     }
 
@@ -422,6 +435,8 @@ struct MainScreen: View {
                 RecapScreen(model: model)
             } else if model.state.profileSection == .shelf {
                 ShelfScreen(model: model)
+            } else if model.state.profileSection == .constellation {
+                ConstellationScreen(model: model)
             } else if model.state.profileSection == .premium {
                 PremiumScreen(model: model)
             } else if let section = model.state.profileSection {

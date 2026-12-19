@@ -4,8 +4,11 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.wishka.memory.data.Demo
+import ru.wishka.memory.data.activity
+import ru.wishka.memory.data.checkIn
 import ru.wishka.memory.data.Post
 import ru.wishka.memory.data.StateStore
+import ru.wishka.memory.data.Totp
 import ru.wishka.memory.data.User
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -68,6 +71,17 @@ class DemoServer(
     // Участники переписок: кто «прочитает» и кому дойдёт
     private val members = HashMap<Int, MutableList<Int>>()
     private val groups = HashMap<Int, JSONObject>()
+    /**
+     * «Были вместе?»: чек-ин демо-подруги, где отмечены вы, — чтобы
+     * подтверждение можно было попробовать без настоящего сервера.
+     */
+    private val asks = mutableListOf<Post>()
+
+    /** Двухфакторный вход, как на настоящем сервере (пароль демо-сервер не знает — его проверяет телефон). */
+    private var tfSecret = ""
+    private var tfPending = ""
+    private var tfLastStep = 0L
+    private val tfRecovery = mutableListOf<String>()
 
     private class Blob(val length: Long, val meta: String, val file: File?) {
         val memory = ByteArrayOutputStream()
@@ -96,6 +110,16 @@ class DemoServer(
         }
     }
 
+    init {
+        val run = activity("run")?.checkIn("Набережная", 6.0, minutes = 36)
+        if (run != null) {
+            asks += Post(
+                id = 5_999_000L, author = Demo.people.first(), text = "Утренняя пробежка — спасибо за компанию!", minutesAgo = 0,
+                createdAt = clock() - 2 * 60 * 60 * 1000L, checkIn = run.copy(with = listOf(Demo.me.id)),
+            )
+        }
+    }
+
     override suspend fun send(request: HttpRequest): HttpResponse {
         if (latencyMs > 0) delay(latencyMs)
         if (!online) throw IOException("Нет сети (демо)")
@@ -112,7 +136,7 @@ class DemoServer(
         val parts = path.trim('/').split('/')
         // Вход и всё «своё» — только с токеном
         if (path.startsWith("/v1/auth/")) return auth(r, path)
-        val needsAuth = path == "/v1/me" || path.startsWith("/v1/devices")
+        val needsAuth = path == "/v1/me" || path.startsWith("/v1/devices") || path.startsWith("/v1/me/2fa")
         val device = deviceOf(r)
         if (needsAuth && device == null) return HttpResponse(401, body = "Нужен вход".toByteArray())
         device?.lastSeen = clock()
@@ -177,6 +201,14 @@ class DemoServer(
             r.method == "GET" && parts.size == 4 && parts[1] == "users" && parts[3] == "posts" ->
                 page(posts.filter { it.author.id == parts[2].toIntOrNull() }, r)
             r.method == "POST" && path == "/v1/posts" -> createPost(r)
+            path.startsWith("/v1/me/2fa") -> twoFactor(r, path)
+            r.method == "GET" && path == "/v1/me/witness" -> {
+                val me = me().id
+                val c = codec()
+                val waiting = (asks + posts).filter { p -> p.checkIn?.let { me in it.with && me !in it.witnessed } == true }
+                json(JSONObject().put("items", JSONArray(waiting.map { c.postJson(it) })))
+            }
+            parts.size == 4 && parts[1] == "posts" && parts[3] == "witness" -> witness(parts[2].toLongOrNull(), r.method)
             parts.size == 4 && parts[1] == "posts" && parts[3] == "like" -> {
                 val id = parts[2].toLongOrNull() ?: return notFound()
                 when (r.method) {
@@ -204,6 +236,57 @@ class DemoServer(
 
     private fun notFound() = HttpResponse(404, body = "Не найдено".toByteArray())
 
+    private fun passSecondFactor(code: String): Boolean {
+        Totp.check(code, tfSecret, clock(), tfLastStep)?.let { tfLastStep = it; return true }
+        val key = code.lowercase().filter { it.isLetterOrDigit() }
+        val i = tfRecovery.indexOfFirst { it.replace("-", "") == key }
+        if (key.length == 8 && i >= 0) { tfRecovery.removeAt(i); return true }
+        return false
+    }
+
+    /** /v1/me/2fa… — как server/Core.kt (только пароль здесь любой непустой). */
+    private fun twoFactor(r: HttpRequest, path: String): HttpResponse {
+        val body = bodyJson(r) ?: JSONObject()
+        fun passwordOk() = body.optString("password").isNotEmpty()
+        return when (path to r.method) {
+            "/v1/me/2fa" to "GET" -> json(JSONObject().put("enabled", tfSecret.isNotEmpty()).put("recoveryLeft", tfRecovery.size))
+            "/v1/me/2fa/setup" to "POST" -> when {
+                tfSecret.isNotEmpty() -> HttpResponse(409)
+                !passwordOk() -> HttpResponse(403)
+                else -> {
+                    tfPending = Totp.newSecret()
+                    json(JSONObject().put("secret", tfPending).put("uri", "otpauth://totp/Memory:${me().handle}?secret=$tfPending&issuer=Memory&algorithm=SHA1&digits=6&period=30"))
+                }
+            }
+            "/v1/me/2fa/enable" to "POST" -> {
+                val step = if (tfPending.isEmpty()) null else Totp.check(body.optString("code"), tfPending, clock())
+                if (step == null) HttpResponse(403) else {
+                    tfSecret = tfPending
+                    tfPending = ""
+                    tfLastStep = step
+                    tfRecovery.clear()
+                    repeat(10) { tfRecovery += Totp.recoveryCode() }
+                    json(JSONObject().put("enabled", true).put("recovery", JSONArray(tfRecovery)))
+                }
+            }
+            "/v1/me/2fa/disable" to "POST", "/v1/me/2fa/recovery" to "POST" -> when {
+                tfSecret.isEmpty() -> if (path.endsWith("disable")) HttpResponse(204) else HttpResponse(409)
+                !passwordOk() || !passSecondFactor(body.optString("code")) -> HttpResponse(403)
+                path.endsWith("disable") -> {
+                    tfSecret = ""
+                    tfRecovery.clear()
+                    HttpResponse(204)
+                }
+                else -> {
+                    tfRecovery.clear()
+                    repeat(10) { tfRecovery += Totp.recoveryCode() }
+                    json(JSONObject().put("recovery", JSONArray(tfRecovery)))
+                }
+            }
+            else -> notFound()
+        }
+    }
+
     private fun bodyJson(r: HttpRequest): JSONObject? = runCatching { JSONObject(String(r.body ?: ByteArray(0), Charsets.UTF_8)) }.getOrNull()
 
     // ── Вход ─────────────────────────────────────────────────────────
@@ -223,7 +306,11 @@ class DemoServer(
     private fun auth(r: HttpRequest, path: String): HttpResponse = when (path) {
         "/v1/auth/login", "/v1/auth/register" -> {
             val body = bodyJson(r) ?: JSONObject()
-            if (body.optString("login").isBlank()) HttpResponse(400) else {
+            val code = body.optString("code").trim()
+            val second = if (path == "/v1/auth/login" && tfSecret.isNotEmpty()) passSecondFactor(code) else true
+            if (body.optString("login").isBlank()) HttpResponse(400)
+            else if (!second) json(JSONObject().put("error", if (code.isEmpty()) "Нужен код" else "Код не подходит").put("twoFactor", true), 401)
+            else {
                 // Демо: пароль проверяет телефон (LocalAuth); здесь — любой
                 if (devices.isEmpty()) {
                     // «Другие устройства» этого человека — чтобы было что показать в списке
@@ -296,7 +383,8 @@ class DemoServer(
     /** Курсор — «время_номер» последней отданной записи: новые записи не сдвигают страницы. */
     private fun page(source: List<Post>, r: HttpRequest): HttpResponse {
         val limit = (r.query["limit"]?.toIntOrNull() ?: Api.PAGE).coerceIn(1, 100)
-        val sorted = source.sortedWith(compareByDescending<Post> { it.createdAt }.thenByDescending { it.id })
+        val now = clock()
+        val sorted = source.filter { it.publishAt <= now }.sortedWith(compareByDescending<Post> { it.createdAt }.thenByDescending { it.id })
         val after = r.query["cursor"]?.let(::decodeCursor)
         val rest = if (after == null) sorted else sorted.filter { it.createdAt < after.first || (it.createdAt == after.first && it.id < after.second) }
         val chunk = rest.take(limit).map { if (it.id in liked && !it.liked) it.copy(liked = true, likes = it.likes + 1) else it }
@@ -316,11 +404,34 @@ class DemoServer(
         if (post.media.any { a -> a.path.startsWith("/v1/uploads/") && uploads[a.path.substringAfterLast('/')]?.let { it.offset == it.length } != true }) {
             return HttpResponse(422, body = "Загрузка не закончена".toByteArray())
         }
-        val saved = post.copy(id = nextId++, author = me(), createdAt = clock(), outboxKey = "")
+        // Подтверждения ставят только сами отмеченные
+        // Отложенная (как на сервере): время выхода — момент публикации, до него в лентах не видна
+        val later = if (post.checkIn == null && post.publishAt > clock()) post.publishAt else 0L
+        val saved = post.copy(id = nextId++, author = me(), createdAt = if (later > 0) later else clock(), publishAt = later, outboxKey = "", checkIn = post.checkIn?.copy(witnessed = emptyList()))
         posts += saved
         val out = c.postJson(saved)
         if (key != null) byKey[key] = out
         return json(out, 201)
+    }
+
+    /** «Да, были вместе» (POST) или «Не со мной» (DELETE) — как на настоящем сервере. */
+    private fun witness(id: Long?, method: String): HttpResponse {
+        val me = me().id
+        fun change(list: MutableList<Post>): Post? {
+            val i = list.indexOfFirst { it.id == id }
+            if (i < 0) return null
+            val p = list[i]
+            val c = p.checkIn ?: return null
+            if (me !in c.with) return null
+            val next = when (method) {
+                "POST" -> c.copy(witnessed = (c.witnessed + me).distinct())
+                "DELETE" -> c.copy(with = c.with - me, witnessed = c.witnessed - me)
+                else -> return null
+            }
+            return p.copy(checkIn = next).also { list[i] = it }
+        }
+        val p = change(asks) ?: change(posts) ?: return HttpResponse(403, body = "Вас не отмечали".toByteArray())
+        return json(codec().postJson(p))
     }
 
     // ── Переписка ────────────────────────────────────────────────────

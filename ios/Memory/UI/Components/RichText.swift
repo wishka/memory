@@ -29,6 +29,10 @@ struct LinkActions {
     var onPerson: (Int) -> Void = { _ in }
     /// Убрать отметку с собой на фото записи.
     var onUntagMe: (Post) -> Void = { _ in }
+    /// Чек-ин со свидетелем: «Да, были вместе» (true) или «Не со мной» (false).
+    var onWitness: (Post, Bool) -> Void = { _, _ in }
+    /// «Продолжение следует»: открыть серию по номеру.
+    var onSeries: (Int64) -> Void = { _ in }
 }
 
 private struct LinkActionsKey: EnvironmentKey {

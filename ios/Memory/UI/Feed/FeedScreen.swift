@@ -91,6 +91,15 @@ struct FeedScreen: View {
 
                 PostComposer(model: model)
 
+                // Отложенные записи: когда выйдут; «Опубликовать сейчас» или удалить
+                if !state.scheduledPosts.isEmpty {
+                    ScheduledCard(model: model, posts: state.scheduledPosts)
+                        .id("scheduled-\(state.scheduleTick)")
+                }
+
+                // «Были вместе?» — друзья отметили вас в своих чек-инах
+                WitnessRequestsCard(model: model)
+
                 // С сервером, но вход на него не удался (пароль телефон не хранит) — спросить один раз
                 if state.serverMode && state.signedOut {
                     ServerSignInCard(model: model)
@@ -112,17 +121,33 @@ struct FeedScreen: View {
                     NetNoticeCard(text: notice) { model.dismissNetNotice() }
                 }
 
-                ForEach(state.feedWithOlder) { post in
+                // «Лента с концом»: сверху новое с прошлого раза, потом отметка; виденное — свёрнуто
+                let parts = FeedEnd.split(state.feedWithOlder, mark: state.feedMark, meId: state.me.id)
+                let ended = state.feedMark != nil
+                ForEach(parts.fresh) { post in
                     feedCard(post, state)
                 }
-
-                // Низ ленты: дошли — подгрузить старое с сервера
-                FeedFooter(paging: state.feedPaging) { model.loadMoreFeed() }
-                    .task(id: footerKey(state)) { model.loadMoreFeed() }
+                if ended {
+                    FeedEndCard(fresh: parts.fresh.count, showSeen: state.feedShowSeen,
+                                hasSeen: !parts.seen.isEmpty || !state.feedPaging.end) { model.showSeenFeed() }
+                        // Дошли до отметки — дочитали: запомнить
+                        .task(id: parts.fresh.count) { model.markFeedSeen() }
+                }
+                if !ended || state.feedShowSeen {
+                    ForEach(parts.seen) { post in
+                        feedCard(post, state)
+                    }
+                    // Низ ленты: дошли — подгрузить старое с сервера
+                    FeedFooter(paging: state.feedPaging) { model.loadMoreFeed() }
+                        .task(id: footerKey(state)) {
+                            model.markFeedSeen()
+                            model.loadMoreFeed()
+                        }
+                }
 
                 // «Интересное»: лента друзей кончилась — записи остальных людей сервера
                 let explore: [Post] = state.exploreVisible
-                if state.feedPaging.end && !explore.isEmpty {
+                if state.feedPaging.end && !explore.isEmpty && (!ended || state.feedShowSeen) {
                     exploreTitle
                     // Свои ключи («x» + номер): не путаются с записями ленты выше
                     ForEach(explore, id: \.exploreKey) { post in
@@ -136,7 +161,11 @@ struct FeedScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         // Потянули вниз — свежее с сервера
-        .refreshable { await model.refreshFeedNow() }
+        .refreshable {
+            // Дочитанное — под отметку «Новое закончилось»
+            model.restartFeedEnd()
+            await model.refreshFeedNow()
+        }
         .shareSheet($sharing)
     }
 }
@@ -156,9 +185,37 @@ private func footerKey(_ state: UiState) -> String {
 private struct ServerSignInCard: View {
     let model: AppModel
     @State private var password = ""
+    @State private var code = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // Двухфакторный вход: пароль верный — нужен код из приложения-аутентификатора
+            if model.state.twoFactorNeeded {
+                Text(t("Код для входа"))
+                    .textStyle(.title, Palette.ink)
+                Text(t("У вас включён двухфакторный вход. Введите 6 цифр из приложения-аутентификатора или резервный код."))
+                    .textStyle(.bodySmall, Palette.mist)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    GlassField(placeholder: t("Код"), text: $code, limit: 12, singleLine: true, keyboard: .asciiCapable, plain: true)
+                        .textContentType(.oneTimeCode)
+                        .glass(radius: 14)
+                    GlowButton(title: t("Войти"), enabled: !code.trimmingCharacters(in: .whitespaces).isEmpty) {
+                        model.signInToServer(password, code: code)
+                        code = ""
+                    }
+                }
+            } else {
+                passwordStep
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glass(radius: 20)
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder private var passwordStep: some View {
             Text(t("Войдите на сервер"))
                 .textStyle(.title, Palette.ink)
             Text(t("Введите пароль Memory ещё раз — так друзья увидят ваши записи и смогут вам написать. Пароль нужен один раз."))
@@ -172,11 +229,6 @@ private struct ServerSignInCard: View {
                     password = ""
                 }
             }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glass(radius: 20)
-        .padding(.horizontal, 16)
     }
 }
 
@@ -330,8 +382,16 @@ struct PostCard: View {
                         Text(t("Закреплено").uppercased()).textStyle(.label, Palette.lilac)
                     }
                 }
+                // «Продолжение следует»: часть серии — открыть все части
+                if let series = post.series {
+                    SeriesLine(series: series) { links?.onSeries(series.id) }
+                }
                 if let checkIn = post.checkIn {
                     CheckInBadge(checkIn: checkIn)
+                    // «Вместе с»: кто был рядом; если отметили вас — подтвердить одним нажатием
+                    if !checkIn.with.isEmpty {
+                        WithLine(post: post, meId: links?.meId ?? 0, onAnswer: links.map { l in { (yes: Bool) in l.onWitness(post, yes) } })
+                    }
                 }
                 if let place = post.place {
                     PlaceLine(place: place) { placeOpen = place }
@@ -473,3 +533,83 @@ struct PostCard: View {
 
 /// Отступ снизу у прокручиваемых экранов: под парящей панелью вкладок.
 let tabBarSpace: CGFloat = 100
+
+/// «Запланировано: 2 · ближайшая завтра в 09:00» — свои отложенные записи,
+/// раскрываются по нажатию. То же — ScheduledCard в FeedScreen.kt.
+private struct ScheduledCard: View {
+    let model: AppModel
+    let posts: [Post]
+    @State private var open = false
+
+    var body: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Button { open.toggle() } label: {
+                    HStack(spacing: 10) {
+                        Glyph(kind: .calendar, color: Palette.lilac, size: 20)
+                        Text(tf("Запланировано: %s", posts.count) + " · " + tf("ближайшая %s", model.scheduleTitle(posts[0].publishAt ?? Date())))
+                            .textStyle(.labelLarge, Palette.ink)
+                            .lineLimit(2)
+                        Spacer(minLength: 0)
+                        Glyph(kind: .chevronDown, color: Palette.mist, size: 18)
+                            .rotationEffect(.degrees(open ? 180 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if open {
+                    ForEach(posts) { p in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(model.scheduleTitle(p.publishAt ?? Date())).textStyle(.bodySmall, Palette.lilac)
+                            Text(Self.preview(p)).textStyle(.body).lineLimit(3)
+                            HStack(spacing: 8) {
+                                Chip(text: t("Опубликовать сейчас")) { model.publishNow(p.id) }
+                                Chip(text: t("Удалить")) { model.deletePost(p.id) }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private static func preview(_ p: Post) -> String {
+        if !p.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return p.text }
+        if !p.media.isEmpty { return "📷 \(p.media.count)" }
+        return p.poll.map { "📊 \($0.question)" } ?? ""
+    }
+}
+
+/// «Новое закончилось ✦» — честный конец ленты: сколько нового было с
+/// прошлого раза; уже виденное — под кнопкой. То же — FeedEndCard на Android.
+private struct FeedEndCard: View {
+    let fresh: Int
+    let showSeen: Bool
+    let hasSeen: Bool
+    let onShow: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Rectangle().fill(Palette.mist.opacity(0.3)).frame(height: 1)
+                Text(t("Новое закончилось ✦")).textStyle(.title, Palette.lilac).fixedSize()
+                Rectangle().fill(Palette.mist.opacity(0.3)).frame(height: 1)
+            }
+            Text(fresh == 0 ? t("С прошлого раза ничего нового — вы всё видели")
+                 : tf("Новых с прошлого раза: %s. Вы всё посмотрели", fresh))
+                .textStyle(.bodySmall, Palette.mist)
+                .multilineTextAlignment(.center)
+            if showSeen {
+                Text(t("Дальше — то, что вы уже видели")).textStyle(.labelLarge, Palette.mist)
+            } else if hasSeen {
+                GhostButton(title: t("Показать прежние"), action: onShow)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+    }
+}

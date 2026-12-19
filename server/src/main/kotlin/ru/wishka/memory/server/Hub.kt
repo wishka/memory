@@ -17,15 +17,14 @@ class Hub {
 
     private val peers = ConcurrentHashMap<Int, CopyOnWriteArraySet<Peer>>()
 
+    // compute — под замком ключа: иначе join, пришедший между «стало пусто» и
+    // remove в leave, добавлял соединение в уже выброшенный набор и терял события
     fun join(userId: Int, peer: Peer) {
-        peers.getOrPut(userId) { CopyOnWriteArraySet() } += peer
+        peers.compute(userId) { _, set -> (set ?: CopyOnWriteArraySet()).apply { add(peer) } }
     }
 
     fun leave(userId: Int, peer: Peer) {
-        peers[userId]?.let { set ->
-            set -= peer
-            if (set.isEmpty()) peers.remove(userId, set)
-        }
+        peers.computeIfPresent(userId) { _, set -> set.remove(peer); set.takeIf { it.isNotEmpty() } }
     }
 
     fun online(userId: Int): Boolean = peers[userId]?.isNotEmpty() == true

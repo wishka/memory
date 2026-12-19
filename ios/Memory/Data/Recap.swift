@@ -43,14 +43,15 @@ struct Recap: Equatable {
 
     /// Посчитать итоги. Записи без даты (демо) не считаются.
     static func compute(me: User, posts: [Post], prisms: [Prism], period: RecapPeriod, year: Int, month: Int,
-                        calendar: Calendar = .current) -> Recap {
+                        calendar: Calendar = .current, witnessed: [WitnessedCheckIn] = []) -> Recap {
         func inPeriod(_ date: Date?) -> Bool {
             guard let date else { return false }
             let c = calendar.dateComponents([.year, .month], from: date)
             return c.year == year && (period == .year || c.month == month)
         }
         let mine = posts.filter { $0.author.id == me.id && inPeriod($0.createdAt) }
-        let checks = mine.compactMap(\.checkIn)
+        // Чужие чек-ины, где вы подтвердили «были вместе», — тоже ваши
+        let checks = mine.compactMap(\.checkIn) + witnessed.filter { inPeriod($0.at) }.map(\.checkIn)
         func of(_ ids: String...) -> [CheckIn] { checks.filter { ids.contains($0.activity) } }
         func distinctCount(_ list: [CheckIn]) -> Int {
             let subjects = list.map { $0.subject.trimmingCharacters(in: .whitespaces).lowercased() }

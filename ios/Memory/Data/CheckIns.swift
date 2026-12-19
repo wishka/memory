@@ -22,6 +22,10 @@ struct CheckIn: Equatable, Codable {
     var status: String = ""
     /// Сколько длилось, минуты (пробежка, заезд): из этого — темп; 0 — не указано.
     var minutes: Int = 0
+    /// «Вместе с»: друзья, которых отметил автор (до maxWith).
+    var with: [Int] = []
+    /// Кто из них подтвердил «да, были вместе» — ставит только сервер.
+    var witnessed: [Int] = []
 
     var builtIn: CheckInActivity? { checkInActivities.first { $0.id == activity } }
 
@@ -48,7 +52,7 @@ struct CheckIn: Equatable, Codable {
 /// Новые поля — необязательные в файле: старые сохранения читаются без них.
 extension CheckIn {
     private enum CodingKeys: String, CodingKey {
-        case activity, emoji, title, subject, amount, unit, rating, status, minutes
+        case activity, emoji, title, subject, amount, unit, rating, status, minutes, with, witnessed
     }
 
     init(from decoder: Decoder) throws {
@@ -62,7 +66,37 @@ extension CheckIn {
         rating = try c.decodeIfPresent(Int.self, forKey: .rating) ?? 0
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
         minutes = try c.decodeIfPresent(Int.self, forKey: .minutes) ?? 0
+        with = try c.decodeIfPresent([Int].self, forKey: .with) ?? []
+        witnessed = try c.decodeIfPresent([Int].self, forKey: .witnessed) ?? []
     }
+
+    /// Отмечен «вместе с», но ещё не ответил.
+    func waitsFor(_ userId: Int) -> Bool { with.contains(userId) && !witnessed.contains(userId) }
+
+    /// Чек-ин глазами свидетеля: занятие засчитывается и ему, но оценка и
+    /// статус книги — мнение автора, их не берём.
+    var asWitness: CheckIn {
+        var c = self
+        c.rating = 0
+        c.status = ""
+        c.with = []
+        c.witnessed = []
+        return c
+    }
+}
+
+/// Сколько друзей можно отметить «вместе с» (столько же пропускает сервер).
+let maxWith = 5
+
+/// Чужой чек-ин, где вы подтвердили «были вместе»: засчитан и вам — полка,
+/// итоги, общие цели. postId — чтобы не засчитать дважды и снять, если передумали.
+struct WitnessedCheckIn: Codable, Equatable {
+    var postId: Int64
+    var authorId: Int
+    var checkIn: CheckIn
+    var at: Date
+    /// Сколько ушло в какие общие цели (номер цели → вклад): передумали — забираем ровно это.
+    var goals: [String: Double]? = nil
 }
 
 // Внутри CheckIn одноимённые свойства заслоняют функции — зовём через эти.

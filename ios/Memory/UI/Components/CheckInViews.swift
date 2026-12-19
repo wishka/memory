@@ -303,3 +303,117 @@ struct Stars: View {
         }
     }
 }
+
+// MARK: - Чек-ин со свидетелем (то же — WitnessViews.kt)
+
+/// «Вместе с»: друзья кружками под чек-ином в новой записи. Нажатие —
+/// отметить или снять; больше maxWith не выбрать.
+struct CompanionsPicker: View {
+    let friends: [User]
+    @Binding var selected: [Int]
+
+    var body: some View {
+        if !friends.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(selected.count >= maxWith ? tf("Можно отметить до %s друзей", maxWith) : "🤝 " + t("Вместе с"))
+                    .textStyle(.label, Palette.lilac)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(friends, id: \.id) { f in
+                            let on = selected.contains(f.id)
+                            Button {
+                                if on { selected.removeAll { $0 == f.id } } else if selected.count < maxWith { selected.append(f.id) }
+                            } label: {
+                                VStack(spacing: 4) {
+                                    ZStack(alignment: .bottomTrailing) {
+                                        Avatar(user: f, size: 40)
+                                            .padding(2)
+                                            .overlay(Circle().stroke(on ? Palette.orchid : Color.clear, lineWidth: 2))
+                                        if on {
+                                            Text("✓").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.ink)
+                                                .frame(width: 16, height: 16).background(Circle().fill(Palette.orchid))
+                                        }
+                                    }
+                                    Text(f.firstName).textStyle(.label, on ? Palette.ink : Palette.mist).lineLimit(1)
+                                }
+                                .frame(width: 56)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(f.name)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Под чек-ином в карточке: «🤝 Вместе с Борисом ✓, Аней». Если отметили
+/// вас и вы ещё не ответили — «Да, были вместе» и «Не со мной». Автору
+/// видно, кто ещё не ответил.
+struct WithLine: View {
+    let post: Post
+    let meId: Int
+    var onAnswer: ((Bool) -> Void)?
+
+    private var names: String {
+        guard let c = post.checkIn else { return "" }
+        let mine = post.author.id == meId
+        return c.with.compactMap { id -> String? in
+            guard let u = Demo.person(id) else { return nil }
+            let name = id == meId ? t("вы") : u.firstName
+            if c.witnessed.contains(id) { return "\(name) ✓" }
+            return mine ? "\(name) (\(t("ждёт ответа")))" : name
+        }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        if let c = post.checkIn, !c.with.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("🤝")
+                    Text(tf("Вместе с %s", names)).textStyle(.labelLarge, Palette.lilac).lineLimit(2)
+                }
+                if let onAnswer, c.waitsFor(meId) {
+                    HStack(spacing: 8) {
+                        GlowButton(title: t("Да, были вместе")) { onAnswer(true) }
+                        GhostButton(title: t("Не со мной")) { onAnswer(false) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Над лентой: «Подтвердите: вы были вместе?» — чек-ины друзей, где вас
+/// отметили, а записи в ленте может и не быть.
+struct WitnessRequestsCard: View {
+    let model: AppModel
+
+    var body: some View {
+        let requests = model.state.witnessRequests
+        if !requests.isEmpty {
+            GlassCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(t("Подтвердите: вы были вместе?")).textStyle(.title)
+                    ForEach(Array(requests.prefix(3)), id: \.id) { p in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button { model.openPerson(p.author.id) } label: {
+                                HStack(spacing: 8) {
+                                    Avatar(user: p.author, size: 32)
+                                    Text(p.author.name).textStyle(.labelLarge, Palette.ink).lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            if let c = p.checkIn { CheckInBadge(checkIn: c) }
+                            WithLine(post: p, meId: model.state.me.id) { yes in model.witness(p.id, confirm: yes) }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+}

@@ -295,4 +295,168 @@ open class SocialTest {
         assertTrue(ok)
         assertFalse(jwt.contains("="))
     }
+
+    /** Чек-ин со свидетелем: отметить друга, он подтверждает или снимает отметку. */
+    @Test
+    fun checkInWithWitness() {
+        val a = register("anna")
+        val b = register("boris")
+        val stranger = register("clara")
+        call("PUT", "/v1/users/${a.id}/follow", b.access)
+        call("PUT", "/v1/devices/current/push", b.access, JSONObject().put("token", "tok-b"))
+        val run = JSONObject().put("activity", "run").put("emoji", "🏃").put("title", "Бегаю").put("amount", 10).put("unit", "км")
+            // Чужого и себя отметить нельзя; «подтверждение» от клиента не принимается
+            .put("with", JSONArray().put(b.id).put(stranger.id).put(a.id).put(b.id)).put("witnessed", JSONArray().put(b.id))
+        now += 1000
+        val created = call("POST", "/v1/posts", a.access, JSONObject().put("text", "").put("checkIn", run)).json()
+        val id = created.getLong("id")
+        assertEquals(listOf(b.id), created.getJSONObject("checkIn").getJSONArray("with").let { w -> (0 until w.length()).map { w.getInt(it) } })
+        assertEquals(0, created.getJSONObject("checkIn").getJSONArray("witnessed").length())
+        assertEquals("Boris", created.getJSONArray("withInfo").getJSONObject(0).getString("name"))
+        val push = pusher.sent.last()
+        assertEquals("tok-b", push.first)
+        assertEquals("witness", push.second["type"])
+        assertEquals(id.toString(), push.second["postId"])
+
+        // Борис видит запрос и подтверждает; Клара — не может
+        assertEquals(id, items(call("GET", "/v1/me/witness", b.access)).getJSONObject(0).getLong("id"))
+        assertEquals(403, call("POST", "/v1/posts/$id/witness", stranger.access).code)
+        val confirmed = call("POST", "/v1/posts/$id/witness", b.access).json()
+        assertEquals(b.id, confirmed.getJSONObject("checkIn").getJSONArray("witnessed").getInt(0))
+        assertEquals(0, items(call("GET", "/v1/me/witness", b.access)).length())
+        // Правка текста подтверждение не стирает
+        call("PATCH", "/v1/posts/$id", a.access, JSONObject().put("text", "10 км вдвоём"))
+        val edited = items(call("GET", "/v1/users/${a.id}/posts", b.access)).getJSONObject(0).getJSONObject("checkIn")
+        assertEquals(1, edited.getJSONArray("witnessed").length())
+
+        // «Не со мной»: отметка снимается целиком
+        assertEquals(200, call("DELETE", "/v1/posts/$id/witness", b.access).code)
+        val after = items(call("GET", "/v1/users/${a.id}/posts", a.access)).getJSONObject(0).getJSONObject("checkIn")
+        assertEquals(0, after.getJSONArray("with").length())
+        assertEquals(0, after.getJSONArray("witnessed").length())
+        assertEquals(403, call("POST", "/v1/posts/$id/witness", b.access).code)
+    }
+
+    /** Отложенная запись: до выхода её видит только автор; выходит сама по таймеру или «сейчас». */
+    @Test
+    fun scheduledPosts() {
+        val a = register("anna")
+        val b = register("boris")
+        call("PUT", "/v1/users/${a.id}/follow", b.access)
+        // Шаг меньше жизни токена доступа (15 минут) — иначе ответы 401
+        val step = 10 * 60_000L
+        val created = call("POST", "/v1/posts", a.access, JSONObject().put("text", "Завтра в 9").put("publishAt", now + step))
+        assertEquals(201, created.code)
+        val id = created.json().getLong("id")
+        assertEquals(now + step, created.json().getLong("publishAt"))
+        // Друзья пока не видят: ни в ленте, ни на странице, ни по номеру
+        assertEquals(0, items(call("GET", "/v1/feed", b.access)).length())
+        assertEquals(0, items(call("GET", "/v1/users/${a.id}/posts", b.access)).length())
+        assertEquals(403, call("PUT", "/v1/posts/$id/like", b.access).code)
+        // Автор видит в «Запланированных», а в ленте — тоже нет
+        assertEquals(id, items(call("GET", "/v1/me/scheduled", a.access)).getJSONObject(0).getLong("id"))
+        assertEquals(0, items(call("GET", "/v1/feed", a.access)).length())
+        // Рано — ничего не выходит; пора — выходит с временем выхода
+        assertTrue(core.publishDue().isEmpty())
+        now += step
+        assertEquals(listOf(id), core.publishDue())
+        val feed = items(call("GET", "/v1/feed", b.access))
+        assertEquals(id, feed.getJSONObject(0).getLong("id"))
+        assertEquals(now, feed.getJSONObject(0).getLong("createdAt"))
+        assertFalse(feed.getJSONObject(0).has("publishAt"))
+        assertEquals(0, items(call("GET", "/v1/me/scheduled", a.access)).length())
+
+        // «Опубликовать сейчас» и перенос
+        val second = call("POST", "/v1/posts", a.access, JSONObject().put("text", "Позже").put("publishAt", now + 2 * step)).json().getLong("id")
+        assertEquals(204, call("PATCH", "/v1/posts/$second", a.access, JSONObject().put("publishAt", now + 3 * step)).code)
+        assertEquals(now + 3 * step, items(call("GET", "/v1/me/scheduled", a.access)).getJSONObject(0).getLong("publishAt"))
+        assertEquals(204, call("PATCH", "/v1/posts/$second", a.access, JSONObject().put("publishAt", 0)).code)
+        assertEquals(second, items(call("GET", "/v1/feed", b.access)).getJSONObject(0).getLong("id"))
+
+        // Чек-ин — про «сейчас»; дальше 60 дней — нельзя
+        val run = JSONObject().put("activity", "run").put("emoji", "🏃").put("title", "Бегаю")
+        assertEquals(422, call("POST", "/v1/posts", a.access, JSONObject().put("text", "").put("checkIn", run).put("publishAt", now + step)).code)
+        assertEquals(422, call("POST", "/v1/posts", a.access, JSONObject().put("text", "x").put("publishAt", now + 61L * 24 * 60 * 60_000)).code)
+    }
+
+    /** «Продолжение следует»: серия, номера частей, «ждать продолжения» и пуш о новой части. */
+    @Test
+    fun seriesParts() {
+        val a = register("anna")
+        val b = register("boris")
+        call("PUT", "/v1/users/${a.id}/follow", b.access)
+        call("PUT", "/v1/devices/current/push", b.access, JSONObject().put("token", "tok-b"))
+        now += 1000
+        val first = call("POST", "/v1/posts", a.access, JSONObject().put("text", "Как мы строили дом").put("series", JSONObject().put("title", "  Дом у озера  ").put("part", 7))).json()
+        val id = first.getLong("id")
+        val s1 = first.getJSONObject("series")
+        assertEquals(id, s1.getLong("id"))
+        assertEquals("Дом у озера", s1.getString("title"))
+        assertEquals(1, s1.getInt("part"))
+        // Своя серия — «ждать» нельзя; Борис ждёт
+        assertEquals(422, call("PUT", "/v1/series/$id/follow", a.access).code)
+        assertEquals(true, call("PUT", "/v1/series/$id/follow", b.access).json().getBoolean("following"))
+        assertTrue(items(call("GET", "/v1/users/${a.id}/posts", b.access)).getJSONObject(0).getJSONObject("series").getBoolean("following"))
+
+        // Следующая часть: номер считает сервер, Борису — пуш
+        now += 1000
+        val second = call("POST", "/v1/posts", a.access, JSONObject().put("text", "Фундамент").put("series", JSONObject().put("id", id))).json()
+        assertEquals(2, second.getJSONObject("series").getInt("part"))
+        assertEquals("Дом у озера", second.getJSONObject("series").getString("title"))
+        val push = pusher.sent.last()
+        assertEquals("tok-b", push.first)
+        assertEquals("series", push.second["type"])
+        assertEquals(second.getLong("id").toString(), push.second["postId"])
+
+        // Серия целиком — по порядку; «Мои серии» — у автора
+        val page = call("GET", "/v1/series/$id", b.access).json()
+        assertEquals(listOf(1, 2), (0 until page.getJSONArray("items").length()).map { page.getJSONArray("items").getJSONObject(it).getJSONObject("series").getInt("part") })
+        assertTrue(page.getBoolean("following"))
+        assertEquals(2, items(call("GET", "/v1/me/series", a.access)).getJSONObject(0).getInt("parts"))
+        // Чужую серию продолжить нельзя — получится новая у Бориса
+        val foreign = call("POST", "/v1/posts", b.access, JSONObject().put("text", "Я тоже").put("series", JSONObject().put("id", id).put("title", "Мой дом"))).json()
+        assertEquals(1, foreign.getJSONObject("series").getInt("part"))
+        assertEquals(foreign.getLong("id"), foreign.getJSONObject("series").getLong("id"))
+        // Перестал ждать — третья часть без пуша
+        assertEquals(false, call("DELETE", "/v1/series/$id/follow", b.access).json().getBoolean("following"))
+        val pushes = pusher.sent.size
+        now += 1000
+        call("POST", "/v1/posts", a.access, JSONObject().put("text", "Крыша").put("series", JSONObject().put("id", id)))
+        assertEquals(pushes, pusher.sent.size)
+    }
+
+    /** «Капсула встречи»: запечатана до подтверждённого «были вместе», текст получатель видит только после. */
+    @Test
+    fun meetingCapsule() {
+        val a = register("anna")
+        val b = register("boris")
+        val stranger = register("clara")
+        call("PUT", "/v1/users/${a.id}/follow", b.access)
+        // Незнакомому — нельзя; пустую — нельзя
+        assertEquals(403, call("POST", "/v1/capsules", a.access, JSONObject().put("to", stranger.id).put("text", "Привет")).code)
+        assertEquals(400, call("POST", "/v1/capsules", a.access, JSONObject().put("to", b.id).put("text", "  ")).code)
+        val made = call("POST", "/v1/capsules", a.access, JSONObject().put("to", b.id).put("text", "Спасибо, что тогда приехал"))
+        assertEquals(201, made.code)
+        val capsule = made.json().getLong("id")
+        assertEquals("Спасибо, что тогда приехал", made.json().getString("text"))
+        // Получатель знает, что капсула есть, но не что внутри
+        val sealed = items(call("GET", "/v1/capsules", b.access)).getJSONObject(0)
+        assertEquals(a.id, sealed.getInt("from"))
+        assertEquals(0L, sealed.getLong("openedAt"))
+        assertFalse(sealed.has("text"))
+        assertEquals(403, call("DELETE", "/v1/capsules/$capsule", b.access).code)
+
+        // Встретились: Анна отметила Бориса в чек-ине, он подтвердил — капсула открылась
+        now += 1000
+        val run = JSONObject().put("activity", "run").put("emoji", "🏃").put("title", "Бегаю").put("with", JSONArray().put(b.id))
+        val post = call("POST", "/v1/posts", a.access, JSONObject().put("text", "").put("checkIn", run)).json().getLong("id")
+        now += 1000
+        call("POST", "/v1/posts/$post/witness", b.access)
+        val opened = items(call("GET", "/v1/capsules", b.access)).getJSONObject(0)
+        assertEquals(now, opened.getLong("openedAt"))
+        assertEquals("Спасибо, что тогда приехал", opened.getString("text"))
+        // Открытую получатель может убрать у себя
+        assertEquals(204, call("DELETE", "/v1/capsules/$capsule", b.access).code)
+        assertEquals(0, items(call("GET", "/v1/capsules", a.access)).length())
+    }
 }

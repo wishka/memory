@@ -174,9 +174,10 @@ data class Shelf(
     }
 }
 
-/** Свои чек-ины с датами — из своих записей. */
-fun List<Post>.datedCheckIns(meId: Int): List<Dated> =
-    filter { it.author.id == meId && it.checkIn != null }.map { Dated(it.checkIn!!, it.createdAt) }
+/** Свои чек-ины с датами — из своих записей и подтверждённых «были вместе». */
+fun List<Post>.datedCheckIns(meId: Int, witnessed: List<WitnessedCheckIn> = emptyList()): List<Dated> =
+    filter { it.author.id == meId && it.checkIn != null }.map { Dated(it.checkIn!!, it.createdAt) } +
+        witnessed.map { Dated(it.checkIn, it.at) }
 
 /** «5:30» из секунд на километр. */
 fun paceClock(secPerKm: Int): String = "%d:%02d".format(secPerKm / 60, secPerKm % 60)

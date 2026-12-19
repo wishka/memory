@@ -27,6 +27,10 @@ data class CheckIn(
     val status: String = "",
     /** Сколько длилось, минуты (пробежка, заезд): из этого — темп; 0 — не указано. */
     val minutes: Int = 0,
+    /** «Вместе с»: друзья, которых отметил автор (до [MAX_WITH]). */
+    val with: List<Int> = emptyList(),
+    /** Кто из них подтвердил «да, я был там» — ставит только сервер. */
+    val witnessed: List<Int> = emptyList(),
 ) {
     val builtIn: CheckInActivity? get() = CHECK_IN_ACTIVITIES.firstOrNull { it.id == activity }
 
@@ -48,6 +52,32 @@ data class CheckIn(
     /** Ключ для полки: одна и та же книга или фильм, как бы ни написали регистр. */
     val subjectKey: String get() = subjectKey(subject)
 }
+
+/** Сколько друзей можно отметить «вместе с» (столько же пропускает сервер). */
+const val MAX_WITH = 5
+
+/** Отмечен «вместе с», но ещё не ответил. */
+fun CheckIn.waitsFor(userId: Int): Boolean = userId in with && userId !in witnessed
+
+/**
+ * Чек-ин глазами свидетеля: тот же поход или пробежка засчитываются и ему,
+ * но оценка и статус книги — мнение автора, их не берём.
+ */
+fun CheckIn.asWitness(): CheckIn = copy(rating = 0, status = "", with = emptyList(), witnessed = emptyList())
+
+/**
+ * Чужой чек-ин, где вы подтвердили «да, были вместе»: засчитан и вам —
+ * полка, итоги, общие цели. postId — чтобы не засчитать дважды и снять,
+ * если передумали.
+ */
+data class WitnessedCheckIn(
+    val postId: Long,
+    val authorId: Int,
+    val checkIn: CheckIn,
+    val at: Long,
+    /** Сколько ушло в какие общие цели (номер цели → вклад): передумали — забираем ровно это. */
+    val goals: Map<String, Double> = emptyMap(),
+)
 
 /** «Дюна » и «дюна» — одно и то же. */
 fun subjectKey(subject: String): String = subject.trim().lowercase().replace('ё', 'е').replace(Regex("\\s+"), " ")

@@ -137,6 +137,10 @@ data class Post(
     val outboxKey: String = "",
     /** Автор выключил комментарии к записи. */
     val commentsOff: Boolean = false,
+    /** Отложенная запись: когда выйдет (мс); 0 — обычная. До выхода видна только автору — в «Запланированных». */
+    val publishAt: Long = 0,
+    /** «Продолжение следует»: часть серии; null — отдельная запись. */
+    val series: SeriesRef? = null,
 )
 
 /**

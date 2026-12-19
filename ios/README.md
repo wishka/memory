@@ -56,6 +56,17 @@ MEMORY, вход по логину и паролю, Лента · Истории
 добавьте схему: цель **Memory** → **Info** → **URL Types** → «+» →
 **URL Schemes**: `memory` (Identifier — например `ru.wishka.memory.invite`).
 
+**Виджеты (цель MemoryWidgets).** Приложение и виджеты делят данные
+через App Group `group.ru.wishka.memory` (`Memory/Memory.entitlements`,
+`MemoryWidgets/MemoryWidgets.entitlements`). Если вы поменяли Bundle
+Identifier на свой, поменяйте и: Bundle Identifier цели **MemoryWidgets**
+(он должен начинаться с идентификатора приложения, например
+`ru.<ваш-ник>.memory.widgets`) и группу — на вкладке **Signing &
+Capabilities → App Groups** обеих целей, а также в `WidgetData.appGroup`
+(`Memory/Data/WidgetData.swift`) и `appGroup` в
+`MemoryWidgets/MemoryWidgets.swift`. Виджет добавляется как обычно: долгое
+нажатие на экран → «+» → Memory.
+
 Вход без регистрации: логин `demo`, пароль `memory2026`.
 
 **Ограничения бесплатного Apple ID:** приложение работает **7 дней**, потом

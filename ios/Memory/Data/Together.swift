@@ -423,9 +423,9 @@ struct TogetherState: Equatable, Codable {
         }
     }
 
-    /// Чек-ин сам засчитывается в цели, где вы участвуете: километры, книги.
-    func afterCheckIn(_ c: CheckIn) -> TogetherState {
-        var s = self
+    /// Сколько чек-ин даст каждой цели, где вы участвуете: километры, книги, часы.
+    func checkInShares(_ c: CheckIn) -> [String: Double] {
+        var shares: [String: Double] = [:]
         for g in goals where g.joined {
             let amount: Double
             switch g.metric {
@@ -434,9 +434,34 @@ struct TogetherState: Equatable, Codable {
             case .hours: amount = c.unit == "мин" && ["gym", "yoga", "study"].contains(c.activity) ? c.amount / 60 : 0
             case .trees, .other: amount = 0
             }
-            s = s.contribute(g.id, amount)
+            if amount > 0 { shares[g.id] = amount }
         }
+        return shares
+    }
+
+    /// Чек-ин сам засчитывается в цели, где вы участвуете: километры, книги.
+    func afterCheckIn(_ c: CheckIn) -> TogetherState { withShares(checkInShares(c)) }
+
+    /// Внести вклады по целям разом (то, что вернул checkInShares).
+    func withShares(_ shares: [String: Double]) -> TogetherState {
+        var s = self
+        for g in goals { if let amount = shares[g.id] { s = s.contribute(g.id, amount) } }
         return s
+    }
+
+    /// Забрать вклад обратно: подтвердили «были вместе», потом передумали.
+    /// Участие в цели остаётся; ниже нуля шкала не опускается.
+    func withdraw(_ shares: [String: Double]) -> TogetherState {
+        if shares.isEmpty { return self }
+        return with { s in
+            s.goals = s.goals.map { g in
+                guard let amount = shares[g.id] else { return g }
+                var g = g
+                g.mine = max(0, g.mine - amount)
+                g.total = max(0, g.total - amount)
+                return g
+            }
+        }
     }
 
     // MARK: Навыки

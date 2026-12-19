@@ -82,6 +82,7 @@ import ru.wishka.memory.ui.SettingsPage
 import ru.wishka.memory.ui.UiState
 import ru.wishka.memory.ui.components.Avatar
 import ru.wishka.memory.ui.components.Chip
+import androidx.compose.ui.text.input.KeyboardType
 import ru.wishka.memory.ui.components.FadeLine
 import ru.wishka.memory.ui.components.GhostButton
 import ru.wishka.memory.ui.components.GlassCard
@@ -161,6 +162,7 @@ fun SettingsScreen(
             SettingsPage.Main -> mainPage(vm, state, version, account)
             SettingsPage.Security -> {
                 item { SecurityPage(account) }
+                item { TwoFactorCard(vm, state.twoFactor) }
                 item {
                     Card { NavRow(LineIcon.Lock, t("Устройства"), t("где вы вошли")) { vm.openSettings(SettingsPage.Devices); vm.loadDevices() } }
                 }
@@ -372,6 +374,106 @@ private fun SecurityPage(account: AccountActions) {
             }
         }
     }
+}
+
+/**
+ * Двухфакторный вход на сервер: кроме пароля — код из приложения-
+ * аутентификатора. Выключен → «Включить» (пароль) → секрет и ссылка для
+ * приложения → код → резервные коды (один раз). Включён → новые резервные
+ * коды или выключить (пароль и код).
+ */
+@Composable
+private fun TwoFactorCard(vm: AppViewModel, ui: ru.wishka.memory.ui.TwoFactorUi?) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { vm.loadTwoFactor() }
+    var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    /** Что открыто: null — только состояние; "on" — включение; "off" — выключение; "codes" — новые резервные коды. */
+    var mode by rememberSaveable { mutableStateOf<String?>(null) }
+    val busy = ui?.busy == true
+    Card {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Caption(t("Двухфакторный вход"))
+            Text(
+                when {
+                    ui == null -> t("Узнаём у сервера…")
+                    ui.enabled -> tf("Включён. Резервных кодов осталось: %s", ui.recoveryLeft)
+                    else -> t("Кроме пароля — код из приложения-аутентификатора. Даже узнав пароль, чужой не войдёт с другого телефона.")
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (ui?.enabled == true) Palette.Lilac else Palette.Mist,
+            )
+            ui?.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+            when {
+                ui == null -> Unit
+                // Настройка: секрет получен — добавить в приложение и ввести код
+                ui.setupSecret.isNotEmpty() -> {
+                    Text(
+                        t("Добавьте Memory в приложение-аутентификатор (Google Authenticator, «Пароли», 1Password…): кнопкой ниже или вручную по ключу. Потом введите 6 цифр, которые оно покажет."),
+                        style = MaterialTheme.typography.bodyMedium, color = Palette.Ink,
+                    )
+                    Text(ru.wishka.memory.data.Totp.grouped(ui.setupSecret), style = MaterialTheme.typography.titleMedium, color = Palette.Ink, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip(t("Открыть в приложении"), active = false) {
+                            val opened = runCatching {
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(ui.setupUri)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }.isSuccess
+                            if (!opened) ru.wishka.memory.ui.auth.copyText(context, "Memory", ui.setupSecret, t("Приложения-аутентификатора нет — ключ скопирован"))
+                        }
+                        Chip(t("Скопировать ключ"), active = false) { ru.wishka.memory.ui.auth.copyText(context, "Memory", ui.setupSecret) }
+                    }
+                    CodeField(code) { code = it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlowButton(t("Включить"), enabled = !busy && code.count { it.isDigit() } == 6, onClick = { vm.confirmTwoFactor(code); code = "" })
+                        ru.wishka.memory.ui.components.GhostButton(t("Отмена"), onClick = { vm.cancelTwoFactorSetup(); mode = null; code = "" })
+                    }
+                }
+                !ui.enabled && mode == "on" -> {
+                    PasswordField(password, { password = it }, t("Пароль Memory"))
+                    GlowButton(t("Дальше"), enabled = !busy && password.isNotEmpty(), onClick = { vm.startTwoFactor(password); password = "" })
+                }
+                !ui.enabled -> GlowButton(t("Включить"), enabled = !busy, onClick = { mode = "on" })
+                mode == "off" || mode == "codes" -> {
+                    PasswordField(password, { password = it }, t("Пароль Memory"))
+                    CodeField(code, recovery = true) { code = it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlowButton(
+                            if (mode == "off") t("Выключить") else t("Получить новые коды"),
+                            enabled = !busy && password.isNotEmpty() && code.isNotBlank(),
+                            onClick = {
+                                if (mode == "off") vm.disableTwoFactor(password, code) else vm.newRecoveryCodes(password, code)
+                                password = ""; code = ""; mode = null
+                            },
+                        )
+                        ru.wishka.memory.ui.components.GhostButton(t("Отмена"), onClick = { mode = null; password = ""; code = "" })
+                    }
+                }
+                else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip(t("Новые резервные коды"), active = false) { mode = "codes" }
+                    Chip(t("Выключить"), active = false) { mode = "off" }
+                }
+            }
+        }
+    }
+    // Резервные коды — один раз, пока не отметили «сохранил»
+    if (ui != null && ui.recovery.isNotEmpty()) {
+        ru.wishka.memory.ui.auth.RecoveryCodesDialog(
+            ui.recovery, onDone = vm::dismissRecoveryCodes,
+            explain = t("Если телефона с приложением-аутентификатором не будет под рукой, войдите по одному из этих кодов вместо 6 цифр. Каждый код работает один раз. Сохраните их там, где их не увидят другие."),
+        )
+    }
+}
+
+/** 6 цифр из приложения-аутентификатора (recovery — или резервный код «abcd-efgh»). */
+@Composable
+private fun CodeField(value: String, recovery: Boolean = false, onChange: (String) -> Unit) {
+    GlassField(
+        value, { onChange(it.filter { c -> c.isLetterOrDigit() || c == '-' || c == ' ' }.take(12)) },
+        if (recovery) t("Код из приложения или резервный") else t("Код из приложения — 6 цифр"),
+        singleLine = true,
+        keyboardType = if (recovery) KeyboardType.Ascii else KeyboardType.Number,
+        modifier = Modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp)),
+    )
 }
 
 @Composable

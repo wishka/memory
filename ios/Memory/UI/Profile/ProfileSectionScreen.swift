@@ -39,6 +39,8 @@ struct ProfileSectionScreen: View {
         case .premium: return ""
         case .requests: return plural(state.followRequests.count, "заявка", "заявки", "заявок")
         case .tagged: return plural(state.taggedPosts.count, "запись", "записи", "записей")
+        case .capsules: return state.sealedForMe > 0 ? tf("ждут встречи: %s", state.sealedForMe) : ""
+        case .constellation: return ""
         }
     }
 
@@ -120,7 +122,9 @@ struct ProfileSectionScreen: View {
                     onClosePoll: nil
                 )
             }
-        case .music, .stickers, .recap, .shelf, .premium:
+        case .capsules:
+            CapsulesList(model: model)
+        case .music, .stickers, .recap, .shelf, .premium, .constellation:
             // «Моя музыка», «Студия», «Итоги», «Полка» и «Memory+» — свои экраны (MainScreen), сюда не попадают
             EmptyView()
         }

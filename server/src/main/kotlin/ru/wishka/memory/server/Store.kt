@@ -93,6 +93,19 @@ data class ReportRow(
     val status: String = "open",
 )
 
+/**
+ * «Капсула встречи»: послание другу, запечатанное до следующей встречи.
+ * opened — когда открылась (0 — ещё запечатана); body — JSON (text).
+ */
+data class CapsuleRow(
+    val id: Long,
+    val author: Int,
+    val recipient: Int,
+    val created: Long,
+    val body: String,
+    val opened: Long = 0,
+)
+
 /** Сохранённый ответ на запрос с Idempotency-Key: повтор получит его же. */
 data class IdemRow(val status: Int, val body: String)
 
@@ -109,6 +122,9 @@ interface Store {
     fun searchUsers(query: String, limit: Int): List<UserRow>
     fun updateUser(row: UserRow)
     fun updatePassword(id: Int, passHash: String, salt: String)
+    /** Двухфакторный вход человека (JSON, см. Core.TwoFactor); "" — не настраивали. */
+    fun twoFactor(userId: Int): String
+    fun setTwoFactor(userId: Int, json: String)
 
     // Устройства
     fun saveDevice(row: DeviceRow)
@@ -123,6 +139,11 @@ interface Store {
     // Записи
     fun createPost(author: Int, created: Long, body: String, community: Int = 0, kind: String = "post"): PostRow
     fun updatePostBody(id: Long, body: String)
+    /** Отложенные записи (kind = "scheduled", created — когда выйдут): свои — по порядку, и пора ли. */
+    fun scheduledPosts(author: Int): List<PostRow>
+    fun duePosts(now: Long, limit: Int): List<PostRow>
+    /** Запись вышла (или перенесли время): вид и время. */
+    fun setPostSchedule(id: Long, kind: String, created: Long)
     /** Записи сообщества, новые сверху. */
     fun communityPosts(community: Int, beforeCreated: Long?, beforeId: Long?, limit: Int): List<PostRow>
     /** PRISM всех, новые сверху. */
@@ -231,6 +252,22 @@ interface Store {
     fun uploadsOf(owner: Int): List<UploadRow>
     /** Удалить человека со всем, что его (устройства, записи, подписки, истории…). */
     fun deleteUser(id: Int)
+
+    // «Продолжение следует»: кто ждёт новых частей серии (series — номер первой части)
+    fun setSeriesFollow(series: Long, userId: Int, on: Boolean)
+    fun seriesFollowers(series: Long): List<Int>
+    /** Какие из этих серий человек ждёт. */
+    fun followedSeries(userId: Int, series: Collection<Long>): Set<Long>
+
+    // «Капсулы встречи»
+    fun createCapsule(author: Int, recipient: Int, created: Long, body: String): CapsuleRow
+    fun capsule(id: Long): CapsuleRow?
+    /** Отправленные и полученные, новые первыми. */
+    fun capsulesOf(userId: Int): List<CapsuleRow>
+    /** Запечатанные между двумя людьми — в обе стороны. */
+    fun sealedBetween(a: Int, b: Int): List<CapsuleRow>
+    fun openCapsule(id: Long, at: Long)
+    fun deleteCapsule(id: Long)
 
     // Повторы
     fun idem(userId: Int, key: String): IdemRow?

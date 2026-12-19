@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		23B5250CF850ECD5BA159D90 /* MemoryWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 90E90EA581F863634B7152C9 /* MemoryWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		7C42FF0E3080C6D0006F3556 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 7C42FF0D3080C6D0006F3556 /* Sentry */; };
 /* End PBXBuildFile section */
 
@@ -18,11 +19,33 @@
 			remoteGlobalIDString = ED9A1A998AEED48DD515F348;
 			remoteInfo = Memory;
 		};
+		BD7D094A6F1D9E8B30E840BE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8F98959B7565D73D8B64B2F8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6907173BF7C438FC35EC8F2B;
+			remoteInfo = MemoryWidgets;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		5EB447D2DACC54F66E9B16C2 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				23B5250CF850ECD5BA159D90 /* MemoryWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		53865833BBA5437C2FF03573 /* Memory.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Memory.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C54C37E95EFC32075E56C280 /* MemoryTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MemoryTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		90E90EA581F863634B7152C9 /* MemoryWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MemoryWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -30,8 +53,17 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
+				Memory.entitlements,
 			);
 			target = ED9A1A998AEED48DD515F348 /* Memory */;
+		};
+		6E1EDC9D76D05553F70F027B /* Exceptions for "MemoryWidgets" folder in "MemoryWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				MemoryWidgets.entitlements,
+			);
+			target = 6907173BF7C438FC35EC8F2B /* MemoryWidgets */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -47,6 +79,14 @@
 				5FF09E346C5420DE61F99A86 /* Exceptions for "Memory" folder in "Memory" target */,
 			);
 			path = Memory;
+			sourceTree = "<group>";
+		};
+		F5D8A670B27669B3DAC36C77 /* MemoryWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				6E1EDC9D76D05553F70F027B /* Exceptions for "MemoryWidgets" folder in "MemoryWidgets" target */,
+			);
+			path = MemoryWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -67,6 +107,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A63B46626D73536F464B0DE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -75,6 +122,7 @@
 			children = (
 				81946B7B020FA2EF7A66F8AE /* Memory */,
 				392BFEC4E3846B966B189CD9 /* MemoryTests */,
+				F5D8A670B27669B3DAC36C77 /* MemoryWidgets */,
 				EF16F239D5E602624235956E /* Products */,
 			);
 			sourceTree = "<group>";
@@ -84,6 +132,7 @@
 			children = (
 				53865833BBA5437C2FF03573 /* Memory.app */,
 				C54C37E95EFC32075E56C280 /* MemoryTests.xctest */,
+				90E90EA581F863634B7152C9 /* MemoryWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -121,10 +170,12 @@
 				964082244E5074758DC8D1FE /* Sources */,
 				615894F843B18FEFD2D5986E /* Frameworks */,
 				4DF9BA47D35BB28473F61529 /* Resources */,
+				5EB447D2DACC54F66E9B16C2 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				45F613C429CFA2B6185E7A69 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				81946B7B020FA2EF7A66F8AE /* Memory */,
@@ -136,6 +187,28 @@
 			productName = Memory;
 			productReference = 53865833BBA5437C2FF03573 /* Memory.app */;
 			productType = "com.apple.product-type.application";
+		};
+		6907173BF7C438FC35EC8F2B /* MemoryWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 875FB58E681F2DDE11D2C5E0 /* Build configuration list for PBXNativeTarget "MemoryWidgets" */;
+			buildPhases = (
+				AC7223F5ACC9D9D1141F7D24 /* Sources */,
+				7A63B46626D73536F464B0DE /* Frameworks */,
+				4891C5F21D798CC1F68913F9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F5D8A670B27669B3DAC36C77 /* MemoryWidgets */,
+			);
+			name = MemoryWidgets;
+			packageProductDependencies = (
+			);
+			productName = MemoryWidgets;
+			productReference = 90E90EA581F863634B7152C9 /* MemoryWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -154,6 +227,9 @@
 					ED9A1A998AEED48DD515F348 = {
 						CreatedOnToolsVersion = 16.0;
 					};
+					6907173BF7C438FC35EC8F2B = {
+						CreatedOnToolsVersion = 16.0;
+					};
 				};
 			};
 			buildConfigurationList = 976DB8D58110A5C23AFE3CC6 /* Build configuration list for PBXProject "Memory" */;
@@ -162,6 +238,9 @@
 			knownRegions = (
 				ru,
 				en,
+				hy,
+				ko,
+				ja,
 				Base,
 			);
 			mainGroup = 81331044F8640F92B0FF0D0B;
@@ -176,6 +255,7 @@
 			targets = (
 				ED9A1A998AEED48DD515F348 /* Memory */,
 				4399CA0E12977A41FC38A5FB /* MemoryTests */,
+				6907173BF7C438FC35EC8F2B /* MemoryWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -189,6 +269,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		FE938DB526464BE8432490C9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4891C5F21D798CC1F68913F9 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -212,6 +299,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AC7223F5ACC9D9D1141F7D24 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -219,6 +313,11 @@
 			isa = PBXTargetDependency;
 			target = ED9A1A998AEED48DD515F348 /* Memory */;
 			targetProxy = 7E9C6D22A14D1B0E38C79C42 /* PBXContainerItemProxy */;
+		};
+		45F613C429CFA2B6185E7A69 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6907173BF7C438FC35EC8F2B /* MemoryWidgets */;
+			targetProxy = BD7D094A6F1D9E8B30E840BE /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -228,6 +327,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Memory/Memory.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = W9Z9T6LW22;
@@ -406,6 +506,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Memory/Memory.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = W9Z9T6LW22;
@@ -456,6 +557,60 @@
 			};
 			name = Debug;
 		};
+		25608B65F0CC5D8BDA887D68 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = MemoryWidgets/MemoryWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = W9Z9T6LW22;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = MemoryWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Memory;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ru.wishka.memory.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C32E335FEE5C7BEA468B384F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = MemoryWidgets/MemoryWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = W9Z9T6LW22;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = MemoryWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Memory;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ru.wishka.memory.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -482,6 +637,15 @@
 			buildConfigurations = (
 				B8A0E6F4EA2F261D32BCEA7A /* Debug */,
 				247161DF9DEFCE8422CD69B8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		875FB58E681F2DDE11D2C5E0 /* Build configuration list for PBXNativeTarget "MemoryWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				25608B65F0CC5D8BDA887D68 /* Debug */,
+				C32E335FEE5C7BEA468B384F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -277,11 +277,11 @@ struct Shelf: Equatable {
 }
 
 extension Array where Element == Post {
-    /// Свои чек-ины с датами — из своих записей.
-    func datedCheckIns(_ meId: Int) -> [Dated] {
+    /// Свои чек-ины с датами — из своих записей и подтверждённых «были вместе».
+    func datedCheckIns(_ meId: Int, witnessed: [WitnessedCheckIn] = []) -> [Dated] {
         filter { $0.author.id == meId && $0.checkIn != nil }.compactMap { p -> Dated? in
             p.checkIn.map { Dated(checkIn: $0, at: p.createdAt ?? Date(timeIntervalSince1970: 0)) }
-        }
+        } + witnessed.map { Dated(checkIn: $0.checkIn, at: $0.at) }
     }
 }
 

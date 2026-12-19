@@ -16,7 +16,8 @@ open class CoreTest {
 
     private var now = 1_700_000_000_000L
     private val dir = Files.createTempDirectory("memory-server").toFile()
-    private val core by lazy { Core(newStore(), dir, Hub()) { now } }
+    private val store by lazy { newStore() }
+    private val core by lazy { Core(store, dir, Hub()) { now } }
 
     private class Inbox : Hub.Peer {
         val frames = mutableListOf<JSONObject>()
@@ -346,6 +347,8 @@ open class CoreTest {
         assertEquals(200, got.code)
         assertEquals("image/jpeg", got.contentType)
         assertEquals("0123456789", got.file!!.readText())
+        // Тип называет загрузивший — браузер не должен угадывать и исполнять
+        assertEquals("nosniff", got.headers["X-Content-Type-Options"])
 
         // Гифки и стикеры — как есть
         val gif = JSONObject().put("id", "g").put("kind", "Photo").put("path", "https://media.example/x.gif")
@@ -370,6 +373,111 @@ open class CoreTest {
         assertNotEquals(access, dev.accessHash)
         assertEquals(Crypto.sha256(access), dev.accessHash)
         assertNull(store.deviceByAccess(access))
+    }
+
+    @Test
+    fun refreshKeepsPushToken() {
+        val a = register("anna")
+        assertEquals(204, call("PUT", "/v1/devices/current/push", a.access, JSONObject().put("token", "fcm-1")).code)
+        now += Core.ACCESS_TTL + 1
+        val r = call("POST", "/v1/auth/refresh", body = JSONObject().put("refresh", a.refresh))
+        assertEquals(200, r.code)
+        // Обновили вход — пуши на этот телефон по-прежнему идут
+        assertEquals(listOf("fcm-1"), store.devices(a.id).map { it.pushToken })
+    }
+
+    @Test
+    fun commentStickerMustBeOwnUpload() {
+        val a = register("anna")
+        val b = register("boris")
+        val tus = mapOf("Tus-Resumable" to "1.0.0")
+        val loc = call("POST", "/v1/uploads", a.access, headers = tus + ("Upload-Length" to "3")).headers.getValue("Location")
+        assertEquals(204, call("PATCH", loc, a.access, headers = tus + mapOf("Content-Type" to "application/offset+octet-stream", "Upload-Offset" to "0"), raw = "abc".toByteArray()).code)
+        val post = call("POST", "/v1/posts", b.access, JSONObject().put("text", "Привет")).json().getLong("id")
+        val alien = JSONObject().put("id", "s").put("kind", "Photo").put("path", loc)
+        // Чужую загрузку стикером не приложить: удаление комментария стёрло бы её файл
+        assertEquals(422, call("POST", "/v1/posts/$post/comments", b.access, JSONObject().put("text", "").put("sticker", alien)).code)
+        assertEquals(201, call("POST", "/v1/posts/$post/comments", a.access, JSONObject().put("text", "").put("sticker", alien)).code)
+        // Стикер-картинка не с сервера — как есть
+        val gif = JSONObject().put("id", "g").put("kind", "Photo").put("path", "https://media.example/x.gif")
+        assertEquals(201, call("POST", "/v1/posts/$post/comments", b.access, JSONObject().put("text", "").put("sticker", gif)).code)
+    }
+
+    // ── Двухфакторный вход ───────────────────────────────────────────
+
+    private fun codeFor(secret: String, at: Long = now) = Crypto.totp(Crypto.base32Decode(secret)!!, at / Crypto.TOTP_STEP_MS)
+
+    private fun login(login: String, password: String = "secret1", code: String? = null): Resp {
+        val body = JSONObject().put("login", login).put("password", password)
+        if (code != null) body.put("code", code)
+        return call("POST", "/v1/auth/login", body = body)
+    }
+
+    @Test
+    fun totpMatchesRfc6238() {
+        // RFC 6238, приложение B: секрет «12345678901234567890», SHA-1
+        val key = "12345678901234567890".toByteArray()
+        assertEquals("287082", Crypto.totp(key, 59 / 30))
+        assertEquals("081804", Crypto.totp(key, 1111111109L / 30))
+        assertEquals("005924", Crypto.totp(key, 1234567890L / 30))
+        val secret = Crypto.newTotpSecret()
+        assertEquals(32, secret.length)
+        assertTrue(Crypto.base32Decode(secret)!!.size == 20)
+    }
+
+    @Test
+    fun twoFactorLogin() {
+        val a = register("anna")
+        assertFalse(call("GET", "/v1/me/2fa", a.access).json().getBoolean("enabled"))
+        // Секрет — только с паролем
+        assertEquals(403, call("POST", "/v1/me/2fa/setup", a.access, JSONObject().put("password", "wrong")).code)
+        val setup = call("POST", "/v1/me/2fa/setup", a.access, JSONObject().put("password", "secret1")).json()
+        val secret = setup.getString("secret")
+        assertTrue(setup.getString("uri").startsWith("otpauth://totp/Memory:anna?secret=$secret"))
+        // Пока не подтвердили кодом — вход по-прежнему по паролю
+        assertEquals(200, login("anna").code)
+        assertEquals(403, call("POST", "/v1/me/2fa/enable", a.access, JSONObject().put("code", "000000")).code)
+        val enabled = call("POST", "/v1/me/2fa/enable", a.access, JSONObject().put("code", codeFor(secret))).json()
+        val recovery = enabled.getJSONArray("recovery").let { arr -> (0 until arr.length()).map { arr.getString(it) } }
+        assertEquals(10, recovery.size)
+        assertTrue(recovery.all { Regex("[a-z2-7]{4}-[a-z2-7]{4}").matches(it) })
+
+        // Вход: без кода — просьба о коде; с кодом из того же окна, что уже ввели, — нельзя (повтор)
+        val ask = login("anna")
+        assertEquals(401, ask.code)
+        assertTrue(ask.json().getBoolean("twoFactor"))
+        assertEquals(401, login("anna", code = codeFor(secret)).code)
+        now += Crypto.TOTP_STEP_MS
+        assertEquals(200, login("anna", code = codeFor(secret)).code)
+        // Неверный пароль с верным кодом — всё равно нет
+        now += Crypto.TOTP_STEP_MS
+        assertEquals(401, login("anna", "wrong", codeFor(secret)).code)
+        // Часы телефона отстают на шаг — пускаем
+        now += Crypto.TOTP_STEP_MS
+        assertEquals(200, login("anna", code = codeFor(secret, now - Crypto.TOTP_STEP_MS)).code)
+
+        // Резервный код — один раз, с дефисом или без
+        assertEquals(200, login("anna", code = recovery[0].uppercase().replace("-", " ")).code)
+        assertEquals(401, login("anna", code = recovery[0]).code)
+        assertEquals(9, call("GET", "/v1/me/2fa", a.access).json().getInt("recoveryLeft"))
+
+        // Выключить — пароль и код
+        assertEquals(403, call("POST", "/v1/me/2fa/disable", a.access, JSONObject().put("password", "secret1").put("code", "123456")).code)
+        assertEquals(204, call("POST", "/v1/me/2fa/disable", a.access, JSONObject().put("password", "secret1").put("code", recovery[1])).code)
+        assertEquals(200, login("anna").code)
+    }
+
+    @Test
+    fun twoFactorCodeGuessingIsLimited() {
+        val a = register("anna")
+        val secret = call("POST", "/v1/me/2fa/setup", a.access, JSONObject().put("password", "secret1")).json().getString("secret")
+        call("POST", "/v1/me/2fa/enable", a.access, JSONObject().put("code", codeFor(secret)))
+        val valid = (-1..1).map { codeFor(secret, now + it * Crypto.TOTP_STEP_MS) }.toSet()
+        val wrong = (0 until 1000).map { "%06d".format(it) }.filter { it !in valid }.take(10)
+        wrong.forEach { assertEquals(401, login("anna", code = it).code) }
+        // Перебор кодов закрывает вход, даже с верным кодом
+        now += Crypto.TOTP_STEP_MS
+        assertEquals(429, login("anna", code = codeFor(secret)).code)
     }
 
     @Test

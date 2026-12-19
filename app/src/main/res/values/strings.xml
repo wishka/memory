@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Memory</string>
+    <!-- Виджеты на домашнем экране: название и описание в списке виджетов -->
+    <string name="widget_friends">Memory · друзья</string>
+    <string name="widget_friends_desc">Свежие записи и чек-ины друзей</string>
+    <string name="widget_goal">Memory · цель</string>
+    <string name="widget_goal_desc">Общая цель «Вместе» и ваш вклад</string>
+    <string name="widget_cache">Memory · клад</string>
+    <string name="widget_cache_desc">Ближайший клад рядом с вами</string>
 </resources>

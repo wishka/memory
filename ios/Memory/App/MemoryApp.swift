@@ -208,6 +208,8 @@ struct RootView: View {
                 push.requestPermission()
             } else {
                 device.setLastAccount(nil)
+                // Вышли — на домашнем экране не остаётся записей друзей
+                WidgetData.clear()
                 model.reset()
             }
         }
@@ -218,10 +220,17 @@ struct RootView: View {
             saveTask?.cancel()
             let snapshot = model.snapshot()
             let store = self.store
+            let model = self.model
             saveTask = Task {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard !Task.isCancelled else { return }
                 await Task.detached(priority: .utility) { store.save(login, snapshot) }.value
+                // Виджеты на домашнем экране — из того же состояния (перерисуются, только если что-то поменялось)
+                let s = model.state
+                WidgetData.publish(WidgetData.build(
+                    meId: s.me.id, feed: s.feedWithOlder, friendIds: s.following, together: s.together,
+                    witnessWaiting: s.witnessRequests.count, now: Date()
+                ))
             }
         }
         .task {

@@ -1,5 +1,7 @@
 package ru.wishka.memory.data.net
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.wishka.memory.data.Directory
@@ -32,10 +34,11 @@ class Api(
      * стёрта, наружу NetError(Auth).
      */
     suspend fun call(request: HttpRequest): HttpResponse {
+        val used = session?.access
         val first = raw(request)
         if (first.code != 401 || request.path.startsWith("/v1/auth/")) return checked(first)
         val s = session ?: return checked(first)
-        if (s.refresh == null || !refreshTokens()) return checked(first)
+        if (s.refresh == null || !refreshTokens(stale = used)) return checked(first)
         return checked(raw(request))
     }
 
@@ -56,26 +59,45 @@ class Api(
         return r
     }
 
-    /** Новая пара токенов по токену обновления. false — не вышло (вышли с этого устройства). */
-    suspend fun refreshTokens(): Boolean {
-        val s = session ?: return false
-        val token = s.refresh ?: return false
-        val r = raw(HttpRequest("POST", "/v1/auth/refresh", body = JSONObject().put("refresh", token).toString().toByteArray(), contentType = JSON))
-        if (r.code == 401 || r.code == 403) {
-            s.clear()
-            return false
+    /**
+     * Обновления — по одному: токен обновления одноразовый, и второй
+     * параллельный запрос с тем же токеном получил бы 401 — сессия стёрлась
+     * бы, человека выкинуло бы из аккаунта.
+     */
+    private val refreshLock = Mutex()
+
+    /**
+     * Новая пара токенов по токену обновления. false — не вышло (вышли с этого устройства).
+     * stale — токен доступа, с которым получили 401: если пока ждали очереди
+     * его уже сменили, обновлять снова не нужно — просто повторить запрос.
+     */
+    suspend fun refreshTokens(stale: String? = null): Boolean {
+        refreshLock.withLock {
+            val s = session ?: return false
+            if (stale != null && s.access != null && s.access != stale) return true
+            val token = s.refresh ?: return false
+            val r = raw(HttpRequest("POST", "/v1/auth/refresh", body = JSONObject().put("refresh", token).toString().toByteArray(), contentType = JSON))
+            if (r.code == 401 || r.code == 403) {
+                s.clear()
+                return false
+            }
+            checked(r)
+            s.save(parse(r))
+            return true
         }
-        checked(r)
-        s.save(parse(r))
-        return true
     }
 
     // ── Вход и устройства ────────────────────────────────────────────
 
-    /** Войти: логин, пароль, это устройство («Pixel 8», «android»). */
-    suspend fun signIn(login: String, password: String, device: String, platform: String) {
+    /**
+     * Войти: логин, пароль, это устройство («Pixel 8», «android»). code —
+     * двухфакторный вход: 6 цифр из приложения-аутентификатора или резервный
+     * код; нужен — NetError.secondFactor.
+     */
+    suspend fun signIn(login: String, password: String, device: String, platform: String, code: String? = null) {
         val body = JSONObject().put("login", login).put("password", password)
             .put("device", JSONObject().put("name", device).put("platform", platform))
+        if (!code.isNullOrBlank()) body.put("code", code.trim())
         val r = call(HttpRequest("POST", "/v1/auth/login", body = body.toString().toByteArray(), contentType = JSON))
         session?.save(parse(r))
     }
@@ -90,6 +112,29 @@ class Api(
         val r = call(HttpRequest("POST", "/v1/auth/register", body = body.toString().toByteArray(), contentType = JSON))
         session?.save(parse(r))
     }
+
+    // ── Двухфакторный вход (docs/API.md) ──────────────────────────────
+
+    /** Включён ли и сколько осталось резервных кодов. */
+    suspend fun twoFactorStatus(): TwoFactorStatus =
+        getJson("/v1/me/2fa").let { TwoFactorStatus(it.optBoolean("enabled"), it.optInt("recoveryLeft")) }
+
+    /** Шаг 1: по паролю — секрет (base32) и ссылка otpauth:// для приложения-аутентификатора. */
+    suspend fun twoFactorSetup(password: String): Pair<String, String> =
+        sendJson("POST", "/v1/me/2fa/setup", JSONObject().put("password", password), null).let { it.optString("secret") to it.optString("uri") }
+
+    /** Шаг 2: код из приложения — включено; ответ — резервные коды (показать один раз). */
+    suspend fun twoFactorEnable(code: String): List<String> =
+        strings(sendJson("POST", "/v1/me/2fa/enable", JSONObject().put("code", code.trim()), null).optJSONArray("recovery"))
+
+    suspend fun twoFactorDisable(password: String, code: String) {
+        sendJson("POST", "/v1/me/2fa/disable", JSONObject().put("password", password).put("code", code.trim()), null)
+    }
+
+    suspend fun twoFactorRecovery(password: String, code: String): List<String> =
+        strings(sendJson("POST", "/v1/me/2fa/recovery", JSONObject().put("password", password).put("code", code.trim()), null).optJSONArray("recovery"))
+
+    private fun strings(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) }
 
     /** Выйти с этого устройства: токены на сервере отзываются. */
     suspend fun signOut() {
@@ -255,6 +300,25 @@ class Api(
         val c = codec()
         val o = sendJson("POST", "/v1/posts", c.postJson(post), key)
         return c.postOf(o)
+    }
+
+    /** Чек-ины друзей, где меня отметили «вместе с», а я ещё не ответил. */
+    suspend fun witnessRequests(): List<Post> = posts(getJson("/v1/me/witness")).items
+
+    /** Мои отложенные записи — ещё не вышли, видны только мне. */
+    suspend fun scheduled(): List<Post> = posts(getJson("/v1/me/scheduled")).items
+
+    /** Серия целиком: части, которые мне видны, по порядку; жду ли продолжения. */
+    suspend fun series(id: Long): Pair<List<Post>, Boolean> {
+        val o = getJson("/v1/series/$id")
+        return posts(o).items to o.optBoolean("following")
+    }
+
+    /** «Капсулы встречи»: отправленные и полученные (запечатанные мне — без текста). */
+    suspend fun capsules(): List<ru.wishka.memory.data.Capsule> {
+        val c = codec()
+        val arr = getJson("/v1/capsules").optJSONArray("items") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { runCatching { c.capsuleOf(it) }.getOrNull() } }
     }
 
     suspend fun like(postId: Long, liked: Boolean, key: String) {

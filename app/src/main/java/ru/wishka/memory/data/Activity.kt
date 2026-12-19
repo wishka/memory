@@ -28,6 +28,14 @@ enum class ActivityKind(val id: String) {
     Tagged("tagged"),
     StoryReply("story_reply"),
     MissedCall("missed_call"),
+    /** Друг отметил меня «вместе с» в чек-ине — ждёт подтверждения. */
+    Witness("witness_ask"),
+    /** Друг подтвердил «были вместе» в моём чек-ине. */
+    Witnessed("witnessed"),
+    /** Вышла новая часть серии, которую я жду («Продолжение следует»). */
+    SeriesPart("series"),
+    /** Встреча подтверждена — открылись капсулы (count — сколько). */
+    CapsuleOpened("capsule_open"),
     ;
 
     /** Такие события сливаются в одно: «Вера и ещё 3 оценили вашу запись». */
@@ -146,6 +154,10 @@ object Activity {
             ActivityKind.Tagged -> tf(verb("%s отметили вас на фото", "%s отметил вас на фото", "%s отметила вас на фото"), who) + quote
             ActivityKind.StoryReply -> tf(verb("%s ответили на вашу историю", "%s ответил на вашу историю", "%s ответила на вашу историю"), who) + quote
             ActivityKind.MissedCall -> tf("Пропущенный звонок: %s", who)
+            ActivityKind.Witness -> tf(verb("%s отметили, что вы были вместе", "%s отметил, что вы были вместе", "%s отметила, что вы были вместе"), who) + quote
+            ActivityKind.Witnessed -> tf(verb("%s подтвердили: вы были вместе", "%s подтвердил: вы были вместе", "%s подтвердила: вы были вместе"), who) + quote
+            ActivityKind.SeriesPart -> tf(verb("%s выложили продолжение", "%s выложил продолжение", "%s выложила продолжение"), who) + quote
+            ActivityKind.CapsuleOpened -> tf("Вы встретились с %s — капсулы открылись: %s", who, g.count)
         }
     }
 

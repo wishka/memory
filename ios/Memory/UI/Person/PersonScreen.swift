@@ -8,6 +8,7 @@ struct PersonScreen: View {
     @State private var showMenu = false
     @State private var sharing: SharePayload?
     @State private var notice: String?
+    @State private var capsuleOpen = false
 
     var body: some View {
         if let section = model.state.personSection {
@@ -101,6 +102,10 @@ struct PersonScreen: View {
                                 GhostButton(title: t("Написать")) { model.writeTo(person.id) }
                             }
                             .padding(.top, 6)
+                            // «Капсула встречи» — только другу: откроется, когда увидитесь
+                            if state.friends.contains(where: { $0.id == person.id }) {
+                                GhostButton(title: t("Капсула встречи")) { capsuleOpen = true }
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -159,5 +164,8 @@ struct PersonScreen: View {
         }
         .shareSheet($sharing)
         .toast($notice)
+        .sheet(isPresented: $capsuleOpen) {
+            CapsuleSheet(friend: person, onSeal: { model.sealCapsule(person.id, text: $0) }, onClose: { capsuleOpen = false })
+        }
     }
 }

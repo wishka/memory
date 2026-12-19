@@ -221,7 +221,8 @@ class Net(
     }
 
     /** Войти на сервер с этого телефона. */
-    suspend fun signIn(login: String, password: String, device: String, platform: String) = api.signIn(login, password, device, platform)
+    suspend fun signIn(login: String, password: String, device: String, platform: String, code: String? = null) =
+        api.signIn(login, password, device, platform, code)
 
     /** Вложения с путями на сервере вместо путей на телефоне. */
     private fun withRemote(media: List<Attachment>, remote: Map<String, String>) =

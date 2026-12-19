@@ -44,6 +44,7 @@ struct SettingsScreen: View {
                     case .main: MainSettings(model: model, account: account)
                     case .security:
                         SecurityPage(account: account)
+                        TwoFactorCard(model: model)
                         SettingsCard {
                             NavRow(icon: .lock, title: t("Устройства"), value: t("где вы вошли")) {
                                 model.openSettings(.devices)
@@ -281,6 +282,140 @@ private struct SecurityPage: View {
             }
             .padding(16)
         }
+    }
+}
+
+/// Двухфакторный вход на сервер: кроме пароля — код из приложения-
+/// аутентификатора. Выключен → «Включить» (пароль) → ключ и ссылка для
+/// приложения → код → резервные коды (один раз). Включён → новые резервные
+/// коды или выключить (пароль и код). То же — TwoFactorCard на Android.
+private struct TwoFactorCard: View {
+    let model: AppModel
+    @Environment(\.openURL) private var openURL
+    @State private var password = ""
+    @State private var code = ""
+    /// Что открыто: nil — только состояние; "on" — включение; "off" — выключение; "codes" — новые резервные коды.
+    @State private var mode: String?
+    @State private var saved = false
+
+    private var ui: TwoFactorUi? { model.state.twoFactor }
+
+    var body: some View {
+        SettingsCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Caption(text: "Двухфакторный вход")
+                if let ui {
+                    Text(ui.enabled ? tf("Включён. Резервных кодов осталось: %s", ui.recoveryLeft)
+                         : t("Кроме пароля — код из приложения-аутентификатора. Даже узнав пароль, чужой не войдёт с другого телефона."))
+                        .textStyle(.bodySmall, ui.enabled ? Palette.lilac : Palette.mist)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let error = ui.error { Text(error).textStyle(.bodySmall, Palette.error) }
+                    content(ui)
+                } else {
+                    Text(t("Узнаём у сервера…")).textStyle(.bodySmall, Palette.mist)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task { model.loadTwoFactor() }
+    }
+
+    @ViewBuilder private func content(_ ui: TwoFactorUi) -> some View {
+        if !ui.recovery.isEmpty {
+            // Резервные коды — один раз, пока не отметили «сохранил»
+            Text(t("Если телефона с приложением-аутентификатором не будет под рукой, войдите по одному из этих кодов вместо 6 цифр. Каждый код работает один раз. Сохраните их там, где их не увидят другие."))
+                .textStyle(.bodySmall, Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(stride(from: 0, to: ui.recovery.count, by: 2)), id: \.self) { i in
+                HStack(spacing: 18) {
+                    ForEach(Array(ui.recovery[i..<min(i + 2, ui.recovery.count)]), id: \.self) { c in
+                        Text(c).font(.system(size: 17, weight: .medium, design: .monospaced)).foregroundStyle(Palette.ink).textSelection(.enabled)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                Chip(text: t("Скопировать"), active: false) { copyText(ui.recovery.joined(separator: "\n")) }
+                Chip(text: saved ? t("✓ Сохранил") : t("Я сохранил коды"), active: saved) { saved.toggle() }
+            }
+            GlowButton(title: t("Готово"), enabled: saved) {
+                saved = false
+                model.dismissRecoveryCodes()
+            }
+        } else if !ui.setupSecret.isEmpty {
+            Text(t("Добавьте Memory в приложение-аутентификатор (Google Authenticator, «Пароли», 1Password…): кнопкой ниже или вручную по ключу. Потом введите 6 цифр, которые оно покажет."))
+                .textStyle(.bodySmall, Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(Totp.grouped(ui.setupSecret))
+                .font(.system(size: 17, weight: .medium, design: .monospaced))
+                .foregroundStyle(Palette.ink)
+                .textSelection(.enabled)
+            HStack(spacing: 8) {
+                Chip(text: t("Открыть в приложении"), active: false) {
+                    if let url = URL(string: ui.setupUri) {
+                        openURL(url) { opened in
+                            if !opened {
+                                copyText(ui.setupSecret)
+                                model.state.notice = t("Приложения-аутентификатора нет — ключ скопирован")
+                            }
+                        }
+                    }
+                }
+                Chip(text: t("Скопировать ключ"), active: false) { copyText(ui.setupSecret) }
+            }
+            codeField(recovery: false)
+            HStack(spacing: 8) {
+                GlowButton(title: t("Включить"), enabled: !ui.busy && code.filter(\.isNumber).count == 6) {
+                    model.confirmTwoFactor(code)
+                    code = ""
+                }
+                GhostButton(title: t("Отмена")) {
+                    model.cancelTwoFactorSetup()
+                    mode = nil
+                    code = ""
+                }
+            }
+        } else if !ui.enabled {
+            if mode == "on" {
+                PasswordField(placeholder: t("Пароль Memory"), text: $password)
+                GlowButton(title: t("Дальше"), enabled: !ui.busy && !password.isEmpty) {
+                    model.startTwoFactor(password)
+                    password = ""
+                }
+            } else {
+                GlowButton(title: t("Включить"), enabled: !ui.busy) { mode = "on" }
+            }
+        } else if mode == "off" || mode == "codes" {
+            PasswordField(placeholder: t("Пароль Memory"), text: $password)
+            codeField(recovery: true)
+            HStack(spacing: 8) {
+                GlowButton(title: mode == "off" ? t("Выключить") : t("Получить новые коды"),
+                           enabled: !ui.busy && !password.isEmpty && !code.trimmingCharacters(in: .whitespaces).isEmpty) {
+                    if mode == "off" { model.disableTwoFactor(password, code: code) } else { model.newRecoveryCodes(password, code: code) }
+                    password = ""
+                    code = ""
+                    mode = nil
+                }
+                GhostButton(title: t("Отмена")) {
+                    mode = nil
+                    password = ""
+                    code = ""
+                }
+            }
+        } else {
+            HStack(spacing: 8) {
+                Chip(text: t("Новые резервные коды"), active: false) { mode = "codes" }
+                Chip(text: t("Выключить"), active: false) { mode = "off" }
+            }
+        }
+    }
+
+    /// 6 цифр из приложения-аутентификатора (recovery — или резервный код «abcd-efgh»).
+    private func codeField(recovery: Bool) -> some View {
+        GlassField(placeholder: recovery ? t("Код из приложения или резервный") : t("Код из приложения — 6 цифр"),
+                   text: $code, limit: 12, singleLine: true, keyboard: recovery ? .asciiCapable : .numberPad, plain: true)
+            .textContentType(.oneTimeCode)
+            .glass(radius: 16)
     }
 }
 

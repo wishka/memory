@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Виджеты на домашнем экране: название и описание в списке виджетов -->
+    <string name="widget_friends">Memory · friends</string>
+    <string name="widget_friends_desc">Latest posts and check-ins from friends</string>
+    <string name="widget_goal">Memory · goal</string>
+    <string name="widget_goal_desc">Your shared “Together” goal and your part</string>
+    <string name="widget_cache">Memory · cache</string>
+    <string name="widget_cache_desc">The nearest cache to you</string>
+</resources>
