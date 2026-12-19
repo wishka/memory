@@ -169,7 +169,7 @@ dependencies {
 
     // Пуши с сервера (FCM). Плагин google-services не нужен: ключи
     // проекта приходят через BuildConfig, Firebase запускается вручную
-    implementation(platform("com.google.firebase:firebase-bom:35.1.0"))
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-messaging")
 
     // Сеть: запросы к серверу Memory (data/net, net/AndroidNet.kt)
