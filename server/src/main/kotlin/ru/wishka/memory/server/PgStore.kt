@@ -22,7 +22,23 @@ class PgStore(url: String, user: String, password: String) : Store {
 
     init {
         val sql = PgStore::class.java.getResource("/schema.sql")!!.readText()
-        tx { c -> c.createStatement().use { st -> sql.split(";").map { it.trim() }.filter { it.isNotEmpty() && !it.lines().all { l -> l.isBlank() || l.trimStart().startsWith("--") } }.forEach(st::execute) } }
+        try {
+            tx { c -> c.createStatement().use { st -> statements(sql).forEach(st::execute) } }
+        } catch (e: Exception) {
+            // Схема не легла — пул не держим: иначе каждая попытка оставляет открытые соединения
+            ds.close()
+            throw e
+        }
+    }
+
+    companion object {
+        /**
+         * schema.sql — в отдельные команды: сначала убираем комментарии «-- …»
+         * (в них бывает «;»), потом режем по «;».
+         */
+        fun statements(sql: String): List<String> =
+            sql.lines().joinToString("\n") { line -> if (line.trimStart().startsWith("--")) "" else line }
+                .split(";").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     private fun <T> tx(block: (Connection) -> T): T = ds.connection.use { c ->

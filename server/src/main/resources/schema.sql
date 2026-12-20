@@ -211,7 +211,7 @@ CREATE TABLE IF NOT EXISTS highlights (
     body  TEXT NOT NULL
 );
 
--- Двухфакторный вход: секрет TOTP, включён ли, последний шаг, хеши резервных кодов (JSON; Core.TwoFactor)
+-- Двухфакторный вход: секрет TOTP, включён ли, последний шаг, хеши резервных кодов (JSON, Core.TwoFactor)
 ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor TEXT NOT NULL DEFAULT '';
 
 -- «Продолжение следует»: кто ждёт новых частей серии (series — номер первой части)
@@ -259,7 +259,7 @@ CREATE TABLE IF NOT EXISTS post_views (
 );
 CREATE INDEX IF NOT EXISTS post_views_at ON post_views (at);
 
--- Заметки читателей к записям: контекст и поправки; показываются по оценкам
+-- Заметки читателей к записям: контекст и поправки, показываются по оценкам
 CREATE TABLE IF NOT EXISTS post_notes (
     id      BIGSERIAL PRIMARY KEY,
     post_id BIGINT  NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
