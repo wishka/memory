@@ -91,9 +91,17 @@ fun FeedScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues) 
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val memories = remember(state.posts) { memoriesOfDay(state.posts, state.me.id) }
+    // Близость из «Созвездия» — для «Для вас» и «Почему я это вижу»
+    val stars = remember(state.friends, state.posts, state.chats, state.witnessed, state.capsules) {
+        ru.wishka.memory.data.Constellation.build(state.me.id, state.friends, state.posts, state.chats, state.witnessed, state.capsules)
+    }
+    state.whyPostId?.let { id -> state.findPost(id)?.let { p -> WhyDialog(vm, state, p, stars) } }
+    state.feedEditorId?.let { id -> FeedEditorDialog(vm, state, state.customFeeds.firstOrNull { it.id == id }) }
     // Карточка записи — одна и для ленты друзей, и для «Интересного»
     val feedCard: @Composable (Post) -> Unit = { post ->
         val mine = post.author.id == state.me.id
+        // Карточка появилась на экране — просмотр для статистики автора
+        if (!mine) androidx.compose.runtime.LaunchedEffect(post.id) { vm.sawPost(post.id) }
         PostCard(
             post,
             onLike = { vm.toggleLike(post.id) },
@@ -105,6 +113,7 @@ fun FeedScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues) 
             onAuthor = { vm.openPerson(post.author.id) },
             onComments = { vm.openComments(post.id) },
             onOpenMedia = vm::openMedia,
+            onWhy = { vm.showWhy(post.id) },
             // Своя запись: закрепить в витрине профиля или удалить
             menu = if (!mine) null else { close ->
                 val pinned = post.id in state.profilePins
@@ -209,6 +218,23 @@ fun FeedScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues) 
                     ) { Glyph(LineIcon.Close, Palette.Mist, size = 16.dp, description = t("Закрыть")) }
                 }
             }
+        }
+        // Какую ленту смотреть: «Друзья», «Для вас», свои
+        item(key = "feed-choice") { FeedChoiceRow(vm, state) }
+        val choice = ru.wishka.memory.data.FeedChoice.of(state.feedChoice)
+        if (choice != ru.wishka.memory.data.FeedChoice.Friends) {
+            val list = rankedFeed(state, choice, stars)
+            if (list.isEmpty()) item(key = "feed-empty") { FeedEmptyCard(vm, choice) }
+            items(list, key = { "r" + it.id }) { post -> feedCard(post) }
+            item(key = "ranked-footer") {
+                androidx.compose.runtime.LaunchedEffect(state.olderFeed.size, state.explore.size, state.netStatus) {
+                    vm.loadMoreFeed()
+                    if (state.feedPaging.end) vm.loadMoreExplore()
+                }
+                ru.wishka.memory.ui.components.FeedFooter(state.feedPaging, onRetry = vm::loadMoreFeed)
+            }
+            item { Spacer(Modifier.height(8.dp)) }
+            return@LazyColumn
         }
         // «Лента с концом»: сверху новое с прошлого раза, потом отметка; виденное — свёрнуто
         val (fresh, seen) = ru.wishka.memory.data.FeedEnd.split(state.feedWithOlder, state.feedMark, state.me.id)
@@ -339,6 +365,8 @@ fun PostCard(
     menu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
     /** «Пожаловаться» в меню «⋯» — для чужих записей; null — пункта нет. */
     onReport: (() -> Unit)? = null,
+    /** «Почему я это вижу» в меню «⋯» — в ленте; null — пункта нет. */
+    onWhy: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var placeOpen by remember { mutableStateOf(false) }
@@ -368,7 +396,7 @@ fun PostCard(
                 }
                 }
                 if (friend != null) FriendButton(friend, post.author.name, onFriend)
-                if (menu != null || onReport != null || links != null) {
+                if (menu != null || onReport != null || links != null || onWhy != null) {
                     Box {
                         Box(
                             modifier = Modifier.size(36.dp).clip(CircleShape)
@@ -385,6 +413,10 @@ fun PostCard(
                                 MenuRow(LineIcon.Share, t("Поделиться ссылкой")) { menuOpen = false; links.onShareLink(post) }
                                 MenuRow(LineIcon.Link, t("Скопировать ссылку")) { menuOpen = false; links.onCopyLink(post) }
                             }
+                            if (links != null && links.canNote(post)) {
+                                MenuRow(LineIcon.Edit, if (post.author.id == links.meId) t("Заметки читателей") else t("Добавить контекст")) { menuOpen = false; links.onNotes(post) }
+                            }
+                            if (onWhy != null) MenuRow(LineIcon.Info, t("Почему я это вижу")) { menuOpen = false; onWhy() }
                             if (onReport != null) MenuRow(LineIcon.Flag, t("Пожаловаться"), color = Palette.PearlPink) { menuOpen = false; onReport() }
                         }
                     }
@@ -427,6 +459,8 @@ fun PostCard(
             if (tagged.isNotEmpty()) TaggedLine(tagged) { tagsOpen = true }
             StickerRow(post.media.filter { it.sticker })
             PostFiles(post.media.filter { it.kind == MediaKind.Document })
+            // «Заметка читателей»: контекст, который люди отметили полезным
+            post.note?.let { note -> ru.wishka.memory.ui.feed.NoteCard(note) { links?.onNotes?.invoke(post) } }
             post.artSeed?.let { seed ->
                 Nebula(
                     seed,

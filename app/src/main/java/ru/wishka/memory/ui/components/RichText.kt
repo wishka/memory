@@ -64,6 +64,9 @@ class LinkActions(
     val onWitness: (Post, Boolean) -> Unit = { _, _ -> },
     /** «Продолжение следует»: открыть серию по номеру. */
     val onSeries: (Long) -> Unit = {},
+    /** «Заметки читателей» к записи; canNote — есть ли они у этой записи (только на сервере). */
+    val onNotes: (Post) -> Unit = {},
+    val canNote: (Post) -> Boolean = { false },
 )
 
 val LocalLinkActions = staticCompositionLocalOf<LinkActions?> { null }

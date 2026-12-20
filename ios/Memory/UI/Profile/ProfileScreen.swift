@@ -144,6 +144,14 @@ struct ProfileScreen: View {
                             }
                             .buttonStyle(.plain)
                             FadeLine().padding(.horizontal, 16)
+                            Button { model.openProfileSection(.stats) } label: {
+                                SettingRow(icon: .eye, title: t("Статистика")) {
+                                    Text(state.authorStats.map { compact($0.views) } ?? "").textStyle(.bodySmall, Palette.mist)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            FadeLine().padding(.horizontal, 16)
                             Button { model.openProfileSection(.constellation) } label: {
                                 SettingRow(icon: .award, title: t("Созвездие")) {
                                     Text("\(state.friends.count)").textStyle(.bodySmall, Palette.mist)

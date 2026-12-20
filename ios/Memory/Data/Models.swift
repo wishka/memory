@@ -77,6 +77,8 @@ struct Attachment: Identifiable, Equatable, Codable, Hashable {
     var frameRate: Int? = nil
     /// Отмеченные на фото люди: где на снимке (доли 0…1) и кто.
     var tags: [PhotoTag] = []
+    /// Подпись к этому фото в карусели (до 200 знаков); "" — без подписи.
+    var caption: String = ""
 
     var voice: Bool { voiceFlag ?? false }
     var sticker: Bool { stickerFlag ?? false }
@@ -110,7 +112,7 @@ struct Attachment: Identifiable, Equatable, Codable, Hashable {
 
 extension Attachment {
     private enum CodingKeys: String, CodingKey {
-        case id, kind, fileName, name, size, voiceFlag, durationMs, waveform, stickerFlag, animationId, frameFiles, frameRate, tags
+        case id, kind, fileName, name, size, voiceFlag, durationMs, waveform, stickerFlag, animationId, frameFiles, frameRate, tags, caption
     }
 
     /// Чтение с запасом: отметки на фото появились позже — старые сохранения читаются без них.
@@ -129,6 +131,7 @@ extension Attachment {
         frameFiles = try c.decodeIfPresent([String].self, forKey: .frameFiles)
         frameRate = try c.decodeIfPresent(Int.self, forKey: .frameRate)
         tags = try c.decodeIfPresent([PhotoTag].self, forKey: .tags) ?? []
+        caption = try c.decodeIfPresent(String.self, forKey: .caption) ?? ""
     }
 }
 
@@ -223,12 +226,14 @@ struct Post: Identifiable, Equatable, Codable {
     var publishAt: Date? = nil
     /// «Продолжение следует»: часть серии; nil — отдельная запись.
     var series: SeriesRef? = nil
+    /// «Заметка читателей», которую показывают под записью; nil — нет.
+    var note: ReaderNote? = nil
 }
 
 extension Post {
     private enum CodingKeys: String, CodingKey {
         case id, author, text, minutesAgo, artSeed, likes, liked, comments, media, commentList, createdAt,
-             checkIn, poll, editedAt, repostOf, reposts, place, outboxKey, commentsOff, publishAt, series
+             checkIn, poll, editedAt, repostOf, reposts, place, outboxKey, commentsOff, publishAt, series, note
     }
 
     /// Чтение с запасом: репосты и место появились позже — старые сохранения читаются без них.
@@ -255,6 +260,7 @@ extension Post {
         commentsOff = try c.decodeIfPresent(Bool.self, forKey: .commentsOff) ?? false
         publishAt = try c.decodeIfPresent(Date.self, forKey: .publishAt)
         series = try c.decodeIfPresent(SeriesRef.self, forKey: .series)
+        note = try c.decodeIfPresent(ReaderNote.self, forKey: .note)
     }
 
     /// Отложена: выйдет позже.

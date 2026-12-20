@@ -231,6 +231,70 @@ open class CommunityTest {
         assertEquals(404, call("GET", photo, b.access).code)
     }
 
+    private class ChatInbox : Hub.Peer {
+        val got = mutableListOf<JSONObject>()
+        override fun send(text: String) { got += JSONObject(text) }
+    }
+
+    /** Живой чат сообщества: только участники, сразу всем на связи, лимит частоты, удаление. */
+    @Test
+    fun communityLiveChat() {
+        val a = register("anna"); val b = register("boris"); val c = register("clara")
+        val id = community(a, "Бегуны").getInt("id")
+        // Не участник — ни читать, ни писать
+        assertEquals(403, call("GET", "/v1/communities/$id/chat", b.access).code)
+        assertEquals(403, call("POST", "/v1/communities/$id/chat", b.access, JSONObject().put("text", "привет")).code)
+        call("PUT", "/v1/communities/$id/join", b.access)
+        // Борис на связи — получит сообщение Анны сразу; Клара не в группе — нет
+        val boris = ChatInbox().also { core.hub.join(b.id, it) }
+        val clara = ChatInbox().also { core.hub.join(c.id, it) }
+        assertEquals(400, call("POST", "/v1/communities/$id/chat", a.access, JSONObject().put("text", "  ")).code)
+        now += 1000
+        val sent = call("POST", "/v1/communities/$id/chat", a.access, JSONObject().put("text", "Пробежка в 8 утра?"))
+        assertEquals(201, sent.code)
+        val mid = sent.json().getLong("id")
+        val ev = boris.got.single { it.optString("type") == "community_chat" }
+        assertEquals("Пробежка в 8 утра?", ev.getJSONObject("message").getString("text"))
+        assertTrue(clara.got.none { it.optString("type") == "community_chat" })
+        // Читать: последние и «новее чем»
+        now += 1000
+        val reply = call("POST", "/v1/communities/$id/chat", b.access, JSONObject().put("text", "Я за!").put("replyTo", mid)).json()
+        assertEquals(mid, reply.getLong("replyTo"))
+        val page = call("GET", "/v1/communities/$id/chat", b.access).json()
+        assertEquals(listOf("Пробежка в 8 утра?", "Я за!"), (0 until page.getJSONArray("items").length()).map { page.getJSONArray("items").getJSONObject(it).getString("text") })
+        assertEquals(1, page.getInt("online"))
+        assertEquals(1, items(call("GET", "/v1/communities/$id/chat", a.access, query = mapOf("after" to mid.toString()))).length())
+        // Чужое удалить нельзя; создатель группы — может
+        assertEquals(403, call("DELETE", "/v1/communities/$id/chat/$mid", b.access).code)
+        assertEquals(204, call("DELETE", "/v1/communities/$id/chat/${reply.getLong("id")}", a.access).code)
+        assertTrue(boris.got.any { it.optLong("deleted") == reply.getLong("id") })
+        // Не чаще 20 в минуту
+        val codes = (1..21).map { call("POST", "/v1/communities/$id/chat", b.access, JSONObject().put("text", "м$it")).code }
+        assertEquals(429, codes.last())
+    }
+
+    /** Правка карусели: порядок (первое — обложка) и подписи к фото; файлы не трогаются. */
+    @Test
+    fun editReordersCarouselAndCaptions() {
+        val a = register("anna"); val b = register("boris")
+        val p1 = upload(a); val p2 = upload(a); val p3 = upload(a)
+        val media = JSONArray().put(media(p1).put("id", "m1").put("caption", "  Утро  ")).put(media(p2).put("id", "m2")).put(media(p3).put("id", "m3"))
+        val id = call("POST", "/v1/posts", a.access, JSONObject().put("text", "поход").put("media", media)).json().getLong("id")
+        fun shown() = items(call("GET", "/v1/users/${a.id}/posts", b.access)).getJSONObject(0).getJSONArray("media")
+        assertEquals("Утро", shown().getJSONObject(0).getString("caption"))
+        assertFalse(shown().getJSONObject(1).has("caption"))
+        // Третье — обложкой, порядок m3, m1, m2; подпись ко второму, у первого убрать
+        val patch = JSONObject().put("text", "поход").put("keep", JSONArray().put("m3").put("m1").put("m2"))
+            .put("captions", JSONObject().put("m1", "").put("m2", "Вершина " + "!".repeat(300)))
+        assertEquals(204, call("PATCH", "/v1/posts/$id", a.access, patch).code)
+        val after = shown()
+        assertEquals(listOf("m3", "m1", "m2"), (0 until after.length()).map { after.getJSONObject(it).getString("id") })
+        assertFalse(after.getJSONObject(1).has("caption"))
+        assertEquals(200, after.getJSONObject(2).getString("caption").length)
+        // Переставили — ни один файл не удалён
+        listOf(p1, p2, p3).forEach { assertEquals(200, call("GET", it, b.access).code) }
+    }
+
     @Test
     fun highlights() {
         val a = register("anna"); val b = register("boris"); val c = register("clara")

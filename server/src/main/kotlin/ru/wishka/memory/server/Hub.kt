@@ -29,6 +29,9 @@ class Hub {
 
     fun online(userId: Int): Boolean = peers[userId]?.isNotEmpty() == true
 
+    /** Кто сейчас на связи (хоть один телефон подключён). */
+    fun onlineUsers(): Set<Int> = peers.filterValues { it.isNotEmpty() }.keys.toSet()
+
     /** Кадр всем телефонам человека; упавшее соединение не мешает остальным. */
     fun send(userId: Int, text: String) {
         peers[userId]?.forEach { p -> runCatching { p.send(text) } }

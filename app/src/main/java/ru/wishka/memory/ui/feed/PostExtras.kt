@@ -1,6 +1,10 @@
 package ru.wishka.memory.ui.feed
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -75,7 +79,26 @@ fun EditPostSheet(vm: AppViewModel, post: Post) {
                 modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(RoundedCornerShape(18.dp)),
             )
             MentionSuggestions(text, { text = it.take(2000) }, Modifier.padding(horizontal = 16.dp))
-            PendingAttachments(media, onRemove = { item -> media = media - item })
+            // Фото и видео: порядок (первое — обложка), подписи, убрать; документы — как раньше
+            val visual = media.filter { it.kind != ru.wishka.memory.data.MediaKind.Document }
+            if (visual.size > 1 || visual.any { it.caption.isNotEmpty() }) {
+                Text(
+                    t("Первое фото — обложка. Стрелками — порядок, под фото — подпись."),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Palette.Mist,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
+            visual.forEachIndexed { i, item ->
+                EditMediaRow(
+                    item, cover = i == 0, first = i == 0, last = i == visual.lastIndex,
+                    onMove = { by -> media = ru.wishka.memory.data.PostEdit.move(media, item.id, by) },
+                    onCover = { media = ru.wishka.memory.data.PostEdit.cover(media, item.id) },
+                    onCaption = { c -> media = ru.wishka.memory.data.PostEdit.caption(media, item.id, c) },
+                    onRemove = { media = media.filterNot { it.id == item.id } },
+                )
+            }
+            PendingAttachments(media.filter { it.kind == ru.wishka.memory.data.MediaKind.Document }, onRemove = { item -> media = media - item })
             if (post.checkIn != null || post.poll != null) {
                 Text(
                     t("Чек-ин и опрос остаются как были."),
@@ -97,6 +120,65 @@ fun EditPostSheet(vm: AppViewModel, post: Post) {
                 })
             }
         }
+    }
+}
+
+/**
+ * Одно фото или видео в правке: миниатюра, «Обложка» у первого, стрелки
+ * порядка, «Сделать обложкой», подпись и «убрать».
+ */
+@Composable
+private fun EditMediaRow(
+    item: ru.wishka.memory.data.Attachment,
+    cover: Boolean,
+    first: Boolean,
+    last: Boolean,
+    onMove: (Int) -> Unit,
+    onCover: () -> Unit,
+    onCaption: (String) -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ru.wishka.memory.ui.components.MediaTile(item, Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)), maxSide = 256)
+            if (cover) Text(t("Обложка"), style = MaterialTheme.typography.labelSmall, color = Palette.Lilac)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            GlassField(
+                item.caption, onCaption, t("Подпись к фото"),
+                singleLine = false, maxLines = 3,
+                modifier = Modifier.fillMaxWidth().glass(RoundedCornerShape(14.dp)),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                EditChip(LineIcon.Back, t("Левее"), enabled = !first) { onMove(-1) }
+                EditChip(LineIcon.Forward, t("Правее"), enabled = !last) { onMove(1) }
+                if (!cover) {
+                    Text(
+                        t("Сделать обложкой"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Palette.Lilac,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onCover).padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                EditChip(LineIcon.Close, t("Убрать"), enabled = true, onClick = onRemove)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditChip(icon: LineIcon, label: String, enabled: Boolean, onClick: () -> Unit) {
+    androidx.compose.foundation.layout.Box(
+        Modifier.size(36.dp).clip(CircleShape).glass(CircleShape)
+            .clickable(enabled = enabled, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        ru.wishka.memory.ui.components.Glyph(icon, if (enabled) Palette.Ink else Palette.Mist.copy(alpha = 0.4f), size = 18.dp, description = label)
     }
 }
 

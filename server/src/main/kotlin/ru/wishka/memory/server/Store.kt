@@ -97,6 +97,21 @@ data class ReportRow(
  * «Капсула встречи»: послание другу, запечатанное до следующей встречи.
  * opened — когда открылась (0 — ещё запечатана); body — JSON (text).
  */
+/**
+ * Заметка читателей к записи: контекст или поправка. Автор заметки скрыт от
+ * всех, кроме него самого; показывают её, когда достаточно оценок «полезно».
+ */
+data class NoteRow(
+    val id: Long,
+    val postId: Long,
+    val author: Int,
+    val created: Long,
+    val text: String,
+    val source: String,
+    val helpful: Int = 0,
+    val unhelpful: Int = 0,
+)
+
 data class CapsuleRow(
     val id: Long,
     val author: Int,
@@ -105,6 +120,12 @@ data class CapsuleRow(
     val body: String,
     val opened: Long = 0,
 )
+
+/** Сообщение живого чата сообщества (body — JSON: text, replyTo). */
+data class CommunityMessageRow(val id: Long, val community: Int, val author: Int, val created: Long, val body: String)
+
+/** «Мгновение»: короткая мысль на сутки над чатами (body — JSON: text, emoji). */
+data class MomentRow(val userId: Int, val body: String, val created: Long)
 
 /** Сохранённый ответ на запрос с Idempotency-Key: повтор получит его же. */
 data class IdemRow(val status: Int, val body: String)
@@ -258,6 +279,38 @@ interface Store {
     fun seriesFollowers(series: Long): List<Int>
     /** Какие из этих серий человек ждёт. */
     fun followedSeries(userId: Int, series: Collection<Long>): Set<Long>
+
+    // Заметки читателей
+    fun addNote(postId: Long, author: Int, created: Long, text: String, source: String): NoteRow
+    fun note(id: Long): NoteRow?
+    /** Заметки к записи с подсчётом оценок, старые сверху. */
+    fun notesOf(postId: Long): List<NoteRow>
+    fun deleteNote(id: Long)
+    /** Сколько заметок человек написал с момента since — для ограничения. */
+    fun notesBy(author: Int, since: Long): Int
+    fun rateNote(noteId: Long, userId: Int, helpful: Boolean, at: Long)
+    fun unrateNote(noteId: Long, userId: Int)
+    /** Мои оценки: id заметки → полезно ли. */
+    fun noteRatings(userId: Int, noteIds: Collection<Long>): Map<Long, Boolean>
+
+    // Просмотры записей — для статистики автора: один человек — один просмотр записи
+    fun recordViews(viewer: Int, postIds: Collection<Long>, at: Long)
+    fun viewCounts(postIds: Collection<Long>): Map<Long, Int>
+    /** Когда смотрели записи автора (не раньше since) — для «по дням» и «по часам». */
+    fun viewTimes(author: Int, since: Long, limit: Int): List<Long>
+
+    // Живой чат сообщества: общий на всех участников
+    fun addCommunityMessage(community: Int, author: Int, created: Long, body: String): CommunityMessageRow
+    fun communityMessage(id: Long): CommunityMessageRow?
+    /** По возрастанию номера: after — новее этого, before — старее этого (последние limit). */
+    fun communityMessages(community: Int, after: Long?, before: Long?, limit: Int): List<CommunityMessageRow>
+    fun deleteCommunityMessage(id: Long)
+
+    // «Мгновения»: одно на человека, живёт сутки
+    fun setMoment(userId: Int, body: String, created: Long)
+    fun clearMoment(userId: Int)
+    /** Мгновения этих людей не старше since. */
+    fun moments(users: Collection<Int>, since: Long): List<MomentRow>
 
     // «Капсулы встречи»
     fun createCapsule(author: Int, recipient: Int, created: Long, body: String): CapsuleRow

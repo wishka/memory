@@ -175,6 +175,7 @@ fun ProfileSectionScreen(vm: AppViewModel, state: UiState, section: ProfileSecti
                 }
             }
             ProfileSection.Capsules -> capsulesSection(vm, state)
+            ProfileSection.Stats -> statsSection(vm, state)
             // «Моя музыка», «Студия», «Итоги», «Созвездие» — свои экраны
             ProfileSection.Music, ProfileSection.Stickers, ProfileSection.Recap, ProfileSection.Shelf, ProfileSection.Premium, ProfileSection.Constellation -> Unit
         }
@@ -195,6 +196,7 @@ private fun subtitle(state: UiState, section: ProfileSection): String = when (se
     ProfileSection.Tagged -> plural(state.taggedPosts.size, "запись", "записи", "записей")
     ProfileSection.Capsules -> if (state.sealedForMe > 0) tf("ждут встречи: %s", state.sealedForMe) else ""
     ProfileSection.Constellation -> ""
+    ProfileSection.Stats -> tf("за %s дн.", state.statsDays)
 }
 
 /** Заявка в друзья ко мне: принять или отклонить. */

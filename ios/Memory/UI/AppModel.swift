@@ -37,6 +37,8 @@ enum ProfileSection: String, CaseIterable {
     case capsules = "Капсулы встречи"
     /// «Созвездие»: мои люди — звёзды, яркость по общим моментам.
     case constellation = "Созвездие"
+    /// Статистика автора: просмотры, отклик, подписчики, лучшие записи.
+    case stats = "Статистика"
 
     var title: String { t(rawValue) }
 }
@@ -294,6 +296,30 @@ struct UiState: Equatable {
     var witnessRequests: [Post] = []
     /// Черновики записей — только на телефоне, новые первыми.
     var drafts: [PostDraft] = []
+    /// Открытый живой чат группы; nil — закрыт.
+    var liveRoom: LiveRoom? = nil
+    /// Открытые «Заметки читателей» к записи; nil — закрыты.
+    var notesSheet: NotesSheet? = nil
+    /// Расшифровки голосовых и видео: ключ вложения → текст (хранится на телефоне).
+    var transcripts: [String: String] = [:]
+    /// Идущие и неудачные расшифровки — только пока приложение открыто.
+    var transcribing: [String: TranscriptState] = [:]
+    /// Статистика автора (загружена для statsDays); nil — ещё нет.
+    var authorStats: AuthorStats? = nil
+    var statsDays: Int = 7
+    var statsLoading: Bool = false
+    /// «Мгновения» друзей (с сервера; без сервера — демо).
+    var moments: [Moment] = Moments.demo(Date())
+    /// Моё мгновение (хранится на телефоне; на сервере — тоже).
+    var myMoment: Moment? = nil
+    /// Какая лента открыта: «friends», «foryou» или «custom:<номер>» (хранится).
+    var feedChoice: String = FeedChoice.friends.key
+    /// Свои ленты — по правилам (хранятся).
+    var customFeeds: [CustomFeed] = []
+    /// «Почему я это вижу» — открыто у этой записи.
+    var whyPostId: Int64? = nil
+    /// Редактор своей ленты: 0 — новая, номер — правка; nil — закрыт.
+    var feedEditorId: Int64? = nil
     /// «Капсулы встречи»: отправленные и полученные.
     var capsules: [MeetingCapsule] = []
     /// Серии, которых жду: номер серии → до какой части уже сказали.
@@ -535,6 +561,15 @@ struct UiState: Equatable {
     }
     /// Мои друзья — люди.
     var friends: [User] { knownPeople.filter { following.contains($0.id) } }
+    /// Живые мгновения друзей — над чатами, свежие первыми.
+    var momentsShown: [Moment] {
+        Moments.active(moments.filter { $0.userId != me.id && !blocked.contains($0.userId) }, now: Date())
+    }
+    /// Моё — пока не прошли сутки.
+    var myMomentShown: Moment? {
+        guard let m = myMoment, Date().timeIntervalSince(m.createdAt) < Moments.ttl else { return nil }
+        return m
+    }
     /// Мои серии — для «Продолжение следует…».
     var mySeries: [SeriesRef] { Series.mine(posts, meId: me.id) }
     /// Запечатанные капсулы, которые ждут меня.
@@ -684,6 +719,13 @@ struct Snapshot: Codable, Equatable {
     var capsules: [MeetingCapsule]? = nil
     /// Серии, которых жду (номер → до какой части сказали).
     var seriesKnown: [Int64: Int]? = nil
+    /// Расшифровки голосовых и видео.
+    var transcripts: [String: String]? = nil
+    /// Какая лента открыта и свои ленты.
+    var feedChoice: String? = nil
+    var customFeeds: [CustomFeed]? = nil
+    /// Моё мгновение.
+    var myMoment: Moment? = nil
     /// Люди с сервера (Directory): кого встретили в ленте, переписках, поиске.
     var people: [DirectoryEntry]? = nil
 
@@ -738,6 +780,7 @@ final class AppModel {
     // MARK: - Навигация
 
     func selectTab(_ tab: AppTab) {
+        flushViews()
         if serverMode && demoReplies {
             if tab == .prism {
                 Task { @MainActor [weak self] in try? await self?.syncPrisms() }
@@ -771,9 +814,11 @@ final class AppModel {
         state.openGroupId = nil
         state.groupSettingsOpen = false
         state.profileSection = section
+        if section == .stats { loadStats() }
     }
 
     func closeProfileSection() {
+        flushViews()
         state.profileSection = nil
     }
 
@@ -1288,9 +1333,10 @@ final class AppModel {
         guard let post = state.findPost(postId) else { return t("Запись не найдена") }
         if post.author.id != state.me.id { return t("Править можно только свои записи") }
         let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
-        let kept = post.media.filter { a in media.contains(where: { $0.id == a.id }) }
+        // Остаются бывшие вложения — в новом порядке (первое — обложка) и с подписями
+        let kept = PostEdit.kept(post.media, media)
         if clean.isEmpty && kept.isEmpty && post.checkIn == nil && post.poll == nil { return t("Запись не может быть пустой") }
-        if clean == post.text && kept.count == post.media.count {
+        if clean == post.text && kept == post.media {
             cancelEdit()
             return nil
         }
@@ -1307,6 +1353,7 @@ final class AppModel {
             var body: JSONObject = [:]
             body["text"] = clean
             body["keep"] = kept.map(\.id)
+            body["captions"] = Dictionary(uniqueKeysWithValues: kept.map { ($0.id, $0.caption) })
             net.queueCall("PATCH", "/v1/posts/\(postId)", body: body, coalesce: "edit:\(postId)")
             kickNet()
         }
@@ -4274,6 +4321,8 @@ final class AppModel {
             receiveComment(postId, json)
         case .messageDeleted, .chatCleared:
             break
+        case .communityChat(let communityId, let message, let deleted):
+            onRoomEvent(communityId, message, deleted)
         }
     }
 
@@ -4715,6 +4764,7 @@ final class AppModel {
             try? await syncPersonal()
             try? await syncFollows()
             try? await syncCapsules()
+            try? await syncMoments()
             try? await syncStories()
             if (try? await syncMyHighlights()) != nil { pushHighlights() }
             try? await syncCommunities()
@@ -5116,6 +5166,8 @@ final class AppModel {
         feedPager = pager
         explorePager = n.explorePager()
         state.serverMode = n.demo == nil
+        // С сервером — мгновения его, не демо
+        if n.demo == nil { state.moments = [] }
         publishFeed()
         // Пока приложение было закрыто, очередь могла уйти в фоне
         reconcileOutbox()
@@ -5594,6 +5646,101 @@ final class AppModel {
         refreshNetCounters()
     }
 
+    // MARK: - «Мгновения»
+
+    /// Поставить своё мгновение на сутки (заменяет прежнее). Ответ — ошибка или nil.
+    @discardableResult
+    func setMoment(_ text: String, emoji: String = "") -> String? {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let e = String(emoji.trimmingCharacters(in: .whitespaces).prefix(Moments.maxEmoji))
+        if clean.isEmpty && e.isEmpty { return t("Напишите пару слов") }
+        if clean.count > Moments.maxText { return tf("Не длиннее %s знаков", Moments.maxText) }
+        state.myMoment = Moment(userId: state.me.id, text: clean, emoji: e, createdAt: clock())
+        state.notice = t("Мгновение видно друзьям сутки")
+        if serverMode {
+            _ = net.queueCall("PUT", "/v1/me/moment", body: ["text": clean, "emoji": e], coalesce: "moment")
+            kickNet()
+        }
+        return nil
+    }
+
+    func clearMoment() {
+        state.myMoment = nil
+        if serverMode {
+            _ = net.queueCall("DELETE", "/v1/me/moment", coalesce: "moment")
+            kickNet()
+        }
+    }
+
+    /// Ответить на мгновение друга — в личную переписку, с цитатой.
+    @discardableResult
+    func replyToMoment(_ m: Moment, _ text: String) -> String? {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return t("Напишите ответ") }
+        guard let chatId = chatWith(m.userId) else { return t("Не получилось открыть переписку") }
+        send(chatId, Moments.reply(m, text))
+        state.notice = t("Ответ ушёл в переписку")
+        return nil
+    }
+
+    /// Мгновения с сервера: мои и друзей.
+    @MainActor func syncMoments() async throws {
+        let all = try await net.api.moments()
+        let me = state.me.id
+        state.moments = all.filter { $0.userId != me }
+        if let mine = all.first(where: { $0.userId == me }), (state.myMoment?.createdAt ?? .distantPast) <= mine.createdAt {
+            state.myMoment = mine
+        }
+    }
+
+    // MARK: - Выбор ленты
+
+    /// Открыть ленту: «Друзья», «Для вас» или свою. Своей такой нет — «Друзья».
+    func chooseFeed(_ choice: FeedChoice) {
+        if case .custom(let id) = choice, !state.customFeeds.contains(where: { $0.id == id }) {
+            state.feedChoice = FeedChoice.friends.key
+        } else {
+            state.feedChoice = choice.key
+        }
+    }
+
+    /// Редактор своей ленты: 0 — новая.
+    func openFeedEditor(_ id: Int64 = 0) { state.feedEditorId = id }
+
+    func closeFeedEditor() { state.feedEditorId = nil }
+
+    /// Сохранить свою ленту (id 0 — новая) и открыть её. Ответ — ошибка или nil.
+    @discardableResult
+    func saveCustomFeed(_ feed: CustomFeed) -> String? {
+        let name = String(feed.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(FeedRank.maxName))
+        if name.isEmpty { return t("Назовите ленту") }
+        if feed.people.isEmpty && feed.kinds.isEmpty && feed.tags.isEmpty {
+            return t("Выберите хотя бы одно правило: людей, тип записей или тег")
+        }
+        if feed.id == 0 && state.customFeeds.count >= FeedRank.maxFeeds { return tf("Своих лент — не больше %s", FeedRank.maxFeeds) }
+        var saved = feed
+        saved.name = name
+        if saved.id == 0 { saved.id = newId() }
+        if let i = state.customFeeds.firstIndex(where: { $0.id == saved.id }) {
+            state.customFeeds[i] = saved
+        } else {
+            state.customFeeds.append(saved)
+        }
+        state.feedChoice = FeedChoice.custom(saved.id).key
+        state.feedEditorId = nil
+        return nil
+    }
+
+    func deleteCustomFeed(_ id: Int64) {
+        state.customFeeds.removeAll { $0.id == id }
+        if state.feedChoice == FeedChoice.custom(id).key { state.feedChoice = FeedChoice.friends.key }
+        state.feedEditorId = nil
+    }
+
+    /// «Почему я это вижу» у записи.
+    func showWhy(_ postId: Int64) { state.whyPostId = postId }
+
+    func closeWhy() { state.whyPostId = nil }
+
     /// «Лента с концом»: дочитали до отметки — запомнить (отметка этого запуска остаётся).
     func markFeedSeen() {
         let at = FeedEnd.seenAt(state.feedWithOlder, before: state.feedSeenAt)
@@ -5627,6 +5774,7 @@ final class AppModel {
         if serverMode {
             try? await syncScheduled()
             try? await syncCapsules()
+            try? await syncMoments()
             try? await syncStories()
             await refreshExplore()
         }
@@ -6039,7 +6187,323 @@ final class AppModel {
         state.openPersonId = nil
     }
 
+    // MARK: - Расшифровка голосовых и видео
+
+    @ObservationIgnored private var speech: SpeechEngine?
+
+    /// Распознавание речи на телефоне — из MemoryApp (в тестах — подмена).
+    func attachSpeech(_ engine: SpeechEngine) { speech = engine }
+
+    /// Есть ли на этом телефоне расшифровка вообще.
+    var canTranscribe: Bool { speech?.available ?? false }
+
+    /// Что показать под вложением: готовый текст, ход расшифровки или ошибку.
+    func transcriptOf(_ a: Attachment) -> TranscriptState? {
+        let key = Transcripts.key(a)
+        if let text = state.transcripts[key] { return .done(text) }
+        return state.transcribing[key]
+    }
+
+    /// Расшифровать голосовое или видео на телефоне; готовое — запоминается.
+    func transcribe(_ a: Attachment) {
+        let key = Transcripts.key(a)
+        guard Transcripts.eligible(a), state.transcripts[key] == nil else { return }
+        if case .working = state.transcribing[key] { return }
+        guard let engine = speech, engine.available else {
+            state.transcribing[key] = .failed(t("На этом телефоне расшифровка недоступна"))
+            return
+        }
+        if Transcripts.tooLong(a) {
+            state.transcribing[key] = .failed(t("Длиннее 10 минут — такое не расшифровываем"))
+            return
+        }
+        if net.isRemote(a.fileName) {
+            state.transcribing[key] = .failed(t("Файл ещё не скачан — откройте его и попробуйте снова"))
+            return
+        }
+        state.transcribing[key] = .working(0)
+        let url = MediaFiles.url(a)
+        // «ru» без страны распознавание не всегда понимает — с регионом
+        let id = L10n.shared.locale.identifier.replacingOccurrences(of: "_", with: "-")
+        let language = id.contains("-") ? id : id + "-RU"
+        Task { @MainActor [weak self] in
+            do {
+                let text = try await engine.transcribe(url, language: language) { p in
+                    Task { @MainActor [weak self] in
+                        guard let self, case .working = self.state.transcribing[key] else { return }
+                        self.state.transcribing[key] = .working(p)
+                    }
+                }
+                guard let self else { return }
+                self.state.transcripts[key] = text
+                self.state.transcribing[key] = nil
+            } catch {
+                guard let self else { return }
+                self.state.transcribing[key] = .failed((error as? TranscriptError)?.reason ?? t("Не получилось расшифровать"))
+            }
+        }
+    }
+
+    /// Ещё раз после ошибки.
+    func retryTranscript(_ a: Attachment) {
+        state.transcribing[Transcripts.key(a)] = nil
+        transcribe(a)
+    }
+
+    // MARK: - Заметки читателей
+
+    /// Заметки бывают только у записей на сервере (не в демо).
+    func canNote(_ post: Post) -> Bool { isServerPost(post.id) && post.publishAt == nil && post.artSeed == nil }
+
+    func openNotes(_ postId: Int64) {
+        state.notesSheet = NotesSheet(postId: postId)
+        guard isServerPost(postId) else {
+            state.notesSheet?.loading = false
+            state.notesSheet?.error = t("Заметки читателей работают с сервером")
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let r = try await self.net.api.notes(postId)
+                guard self.state.notesSheet?.postId == postId else { return }
+                self.state.notesSheet = NotesSheet(postId: postId, items: ReaderNotes.sorted(r.items), canWrite: r.canWrite, loading: false)
+            } catch {
+                guard self.state.notesSheet?.postId == postId else { return }
+                self.state.notesSheet?.loading = false
+                self.state.notesSheet?.error = ReaderNotes.errorText(error)
+            }
+        }
+    }
+
+    func closeNotes() { state.notesSheet = nil }
+
+    /// Написать заметку: текст 10…500 знаков, источник — ссылка (можно без). done(ошибка словами или nil).
+    func writeNote(_ text: String, source: String, done: @escaping (String?) -> Void) {
+        guard let sheet = state.notesSheet else { return }
+        if let problem = ReaderNotes.problem(text, source: source) { done(problem); return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let n = try await self.net.api.addNote(sheet.postId, text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                       source: source.trimmingCharacters(in: .whitespacesAndNewlines), key: UUID().uuidString)
+                if self.state.notesSheet?.postId == sheet.postId {
+                    self.state.notesSheet?.items = ReaderNotes.sorted((self.state.notesSheet?.items ?? []) + [n])
+                    self.state.notesSheet?.canWrite = false
+                }
+                done(nil)
+            } catch {
+                done(ReaderNotes.errorText(error))
+            }
+        }
+    }
+
+    /// Оценить заметку: true — полезно, false — нет; то же ещё раз — снять оценку.
+    func rateNote(_ noteId: Int64, helpful: Bool) {
+        guard let sheet = state.notesSheet, let before = sheet.items.first(where: { $0.id == noteId }), before.canRate else { return }
+        let next: Bool? = before.rating == helpful ? nil : helpful
+        let put: (NoteItem) -> Void = { [weak self] n in
+            guard let self, self.state.notesSheet?.postId == sheet.postId else { return }
+            self.state.notesSheet?.items = (self.state.notesSheet?.items ?? []).map { $0.id == noteId ? n : $0 }
+        }
+        put(ReaderNotes.rated(before, next))
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let n = try await self.net.api.rateNote(noteId, helpful: next)
+                put(n)
+                // Заметку начали (или перестали) показывать — обновить запись в ленте
+                if n.shown != before.shown { self.refreshNoteOf(sheet.postId) }
+            } catch {
+                put(before)
+                self.state.notice = ReaderNotes.errorText(error)
+            }
+        }
+    }
+
+    func deleteNote(_ noteId: Int64) {
+        guard let sheet = state.notesSheet else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.net.api.deleteNote(noteId)
+                if self.state.notesSheet?.postId == sheet.postId {
+                    self.state.notesSheet?.items.removeAll { $0.id == noteId }
+                    self.state.notesSheet?.canWrite = true
+                }
+                self.refreshNoteOf(sheet.postId)
+            } catch {
+                self.state.notice = ReaderNotes.errorText(error)
+            }
+        }
+    }
+
+    /// Заметка под записью — как сейчас на сервере.
+    private func refreshNoteOf(_ postId: Int64) {
+        Task { @MainActor [weak self] in
+            guard let self, let fresh = try? await self.net.api.post(postId) else { return }
+            self.updatePosts(postId) { $0.note = fresh.note }
+        }
+    }
+
+    // MARK: - Статистика автора
+
+    /// Чужие записи, которые показались на экране — уйдут на сервер пачкой.
+    @ObservationIgnored private var seenPosts: [Int64] = []
+    @ObservationIgnored private var viewsFlushAt: Date = .distantPast
+
+    /// Запись показалась в ленте: просмотр (свои и ещё не отправленные не считаются).
+    func sawPost(_ postId: Int64) {
+        guard serverMode, isServerPost(postId), let p = state.findPost(postId), p.author.id != state.me.id else { return }
+        if !seenPosts.contains(postId) { seenPosts.append(postId) }
+        let now = clock()
+        if seenPosts.count >= 50 || now.timeIntervalSince(viewsFlushAt) > 60 { flushViews(now) }
+    }
+
+    /// Отправить накопленные просмотры (раз в минуту или по 50).
+    func flushViews(_ now: Date? = nil) {
+        guard !seenPosts.isEmpty else { return }
+        let ids = seenPosts
+        seenPosts = []
+        viewsFlushAt = now ?? clock()
+        _ = net.queueCall("POST", "/v1/views", body: ["ids": ids])
+        kickNet()
+    }
+
+    /// Загрузить статистику за days дней: с сервера — точную, без него — примерную.
+    func loadStats(_ days: Int? = nil) {
+        let days = days ?? state.statsDays
+        state.statsDays = days
+        guard serverMode, demoReplies else {
+            state.statsLoading = false
+            state.authorStats = AuthorStatsMath.estimate(state.posts, meId: state.me.id, followers: state.me.followers, days: days, now: clock())
+            return
+        }
+        state.statsLoading = true
+        if state.authorStats?.days != days { state.authorStats = nil }
+        let offset = TimeZone.current.secondsFromGMT(for: clock()) / 3600
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let st = try await self.net.api.stats(days: days, offsetHours: offset)
+                if self.state.statsDays == days {
+                    self.state.authorStats = st
+                    self.state.statsLoading = false
+                }
+            } catch {
+                self.state.statsLoading = false
+                self.state.notice = t("Не получилось загрузить статистику")
+            }
+        }
+    }
+
+    // MARK: - Живой чат группы
+
+    @ObservationIgnored private var roomTask: Task<Void, Never>?
+    @ObservationIgnored private var roomSeq: Int64 = -1
+
+    /// Открыть живой чат группы; пока открыт — догоняем раз в 10 секунд (если события не дошли).
+    func openRoom(_ groupId: Int) {
+        guard let g = state.groups.first(where: { $0.id == groupId }) else { return }
+        if !g.joined {
+            state.notice = t("Сначала вступите в группу")
+            return
+        }
+        state.liveRoom = LiveRoom(communityId: groupId, loading: isServerGroup(groupId))
+        roomTask?.cancel()
+        guard isServerGroup(groupId), demoReplies else { return }
+        roomTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, let room = self.state.liveRoom, room.communityId == groupId else { return }
+                do {
+                    let r = try await self.net.api.communityChat(groupId, after: LiveChat.lastId(room))
+                    if var now = self.state.liveRoom, now.communityId == groupId {
+                        now = LiveChat.merge(now, r.items.filter { !self.state.blocked.contains($0.authorId) }, meId: self.state.me.id)
+                        now.online = r.online
+                        now.loading = false
+                        now.error = nil
+                        self.state.liveRoom = now
+                    }
+                } catch {
+                    if self.state.liveRoom?.communityId == groupId {
+                        self.state.liveRoom?.loading = false
+                        self.state.liveRoom?.error = t("Нет связи")
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+    }
+
+    func closeRoom() {
+        roomTask?.cancel()
+        roomTask = nil
+        state.liveRoom = nil
+    }
+
+    /// Написать в живой чат: сразу на экране, на сервер — через очередь.
+    @discardableResult
+    func sayInRoom(_ text: String, replyTo: Int64 = 0) -> String? {
+        guard let room = state.liveRoom else { return nil }
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty { return nil }
+        if clean.count > LiveChat.maxText { return tf("Не длиннее %s знаков", LiveChat.maxText) }
+        let server = isServerGroup(room.communityId)
+        let m = RoomMessage(id: roomSeq, communityId: room.communityId, authorId: state.me.id, text: clean,
+                            sentAt: Int64(clock().timeIntervalSince1970 * 1000), replyTo: replyTo, pending: server)
+        roomSeq -= 1
+        state.liveRoom?.messages = Array(((state.liveRoom?.messages ?? []) + [m]).suffix(LiveChat.keep))
+        if server {
+            var body: JSONObject = ["text": clean]
+            if replyTo > 0 { body["replyTo"] = replyTo }
+            _ = net.queueCall("POST", "/v1/communities/\(room.communityId)/chat", body: body, coalesce: "room:\(m.id)")
+            kickNet()
+        } else if demoReplies {
+            demoRoomReply(room.communityId)
+        }
+        return nil
+    }
+
+    /// Удалить своё (или любое — в своей группе).
+    func deleteRoomMessage(_ id: Int64) {
+        guard let room = state.liveRoom, let m = room.messages.first(where: { $0.id == id }) else { return }
+        let mine = state.groups.first { $0.id == room.communityId }?.mine ?? false
+        if m.authorId != state.me.id && !mine { return }
+        state.liveRoom?.messages.removeAll { $0.id == id }
+        if !m.pending && isServerGroup(room.communityId) {
+            _ = net.queueCall("DELETE", "/v1/communities/\(room.communityId)/chat/\(id)", coalesce: "room-del:\(id)")
+            kickNet()
+        }
+    }
+
+    /// Событие живого канала: новое сообщение в открытом чате или удалённое.
+    private func onRoomEvent(_ communityId: Int, _ message: JSONObject?, _ deleted: Int64) {
+        guard let room = state.liveRoom, room.communityId == communityId else { return }
+        if deleted > 0 {
+            state.liveRoom?.messages.removeAll { $0.id == deleted }
+        } else if let message {
+            let m = LiveChat.of(message)
+            if state.blocked.contains(m.authorId) { return }
+            state.liveRoom = LiveChat.merge(room, [m], meId: state.me.id)
+        }
+    }
+
+    /// Демо: кто-нибудь из участников отвечает через пару секунд.
+    private func demoRoomReply(_ groupId: Int) {
+        guard let who = state.friends.randomElement() else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(1_500_000_000 + Int.random(in: 0...2_000_000_000)))
+            guard let self, self.state.liveRoom?.communityId == groupId else { return }
+            let m = RoomMessage(id: self.roomSeq, communityId: groupId, authorId: who.id, text: LiveChat.demoReplies.randomElement() ?? "👍",
+                                sentAt: Int64(self.clock().timeIntervalSince1970 * 1000))
+            self.roomSeq -= 1
+            self.state.liveRoom?.messages.append(m)
+            self.state.liveRoom?.online = max(self.state.liveRoom?.online ?? 0, 2)
+        }
+    }
+
     func closeGroup() {
+        closeRoom()
         state.openGroupId = nil
         state.groupSettingsOpen = false
     }
@@ -7630,7 +8094,11 @@ final class AppModel {
             drafts: state.drafts,
             feedSeenAt: state.feedSeenAt,
             capsules: state.capsules,
-            seriesKnown: state.seriesKnown
+            seriesKnown: state.seriesKnown,
+            transcripts: state.transcripts,
+            feedChoice: state.feedChoice,
+            customFeeds: state.customFeeds,
+            myMoment: state.myMoment
         )
     }
 
@@ -7709,6 +8177,10 @@ final class AppModel {
         s.feedSeenAt = snapshot.feedSeenAt
         s.capsules = snapshot.capsules ?? []
         s.seriesKnown = snapshot.seriesKnown ?? [:]
+        s.transcripts = snapshot.transcripts ?? [:]
+        s.feedChoice = snapshot.feedChoice ?? FeedChoice.friends.key
+        s.customFeeds = snapshot.customFeeds ?? []
+        s.myMoment = snapshot.myMoment
         s.feedMark = snapshot.feedSeenAt
         s.feedShowSeen = false
         s.applyMe(s.me)

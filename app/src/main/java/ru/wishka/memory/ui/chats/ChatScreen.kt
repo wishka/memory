@@ -69,6 +69,7 @@ import ru.wishka.memory.ui.components.PollCard
 import ru.wishka.memory.ui.components.PollEditorDialog
 import ru.wishka.memory.ui.components.rememberLocate
 import ru.wishka.memory.data.Poll
+import ru.wishka.memory.data.Transcripts
 import ru.wishka.memory.data.ProductRef
 import ru.wishka.memory.ui.groups.ProductBubble
 import ru.wishka.memory.data.SharedPlace
@@ -721,11 +722,17 @@ private fun Bubble(
                 val stickers = visual.filter { it.sticker }
                 if (visual.size > stickers.size) {
                     MediaGrid(visual - stickers.toSet(), onOpen)
+                    // Видео — можно прочитать текстом
+                    visual.filter { Transcripts.eligible(it) }.forEach { v ->
+                        ru.wishka.memory.ui.components.TranscriptLine(v, Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    }
                 }
                 stickers.forEach { StickerImage(it, size = 120.dp) }
                 documents.forEach { doc ->
-                    if (doc.voice) VoiceBubble(doc)
-                    else DocumentRow(doc, Modifier.fillMaxWidth(), onClick = { onOpen(doc) })
+                    if (doc.voice) {
+                        VoiceBubble(doc)
+                        ru.wishka.memory.ui.components.TranscriptLine(doc, Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    } else DocumentRow(doc, Modifier.fillMaxWidth(), onClick = { onOpen(doc) })
                 }
                 message.poll?.let { poll ->
                     PollCard(poll, onVote = { onVote(poll, it) }, modifier = Modifier.width(270.dp), onClose = if (mine) ({ onClosePoll(poll) }) else null)

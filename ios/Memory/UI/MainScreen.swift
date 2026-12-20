@@ -122,6 +122,10 @@ struct MainScreen: View {
         .sheet(isPresented: seriesShown) {
             if let id = model.state.openSeriesId { SeriesSheet(model: model, id: id) }
         }
+        // «Заметки читателей» к записи — шторкой
+        .sheet(isPresented: notesShown) {
+            if let sheet = model.state.notesSheet { NotesSheetView(model: model, sheet: sheet) }
+        }
         // Правка своей записи — шторкой
         .sheet(item: editingPost) { post in
             EditPostSheet(model: model, post: post)
@@ -165,6 +169,7 @@ struct MainScreen: View {
                 model.closeMedia()
                 model.openPerson(id)
             })
+            .environment(\.transcripts, transcriptActions)
         }
         // Свой PRISM: камера → редактор → публикация
         .fullScreenCover(isPresented: creatingPrism) {
@@ -199,6 +204,15 @@ struct MainScreen: View {
         .environment(\.linkActions, links)
         // Своя запись в очереди: есть ли сеть и сколько ушло
         .environment(\.syncInfo, sync)
+        // Расшифровки голосовых и видео: пузыри и просмотр видео берут отсюда
+        .environment(\.transcripts, transcriptActions)
+    }
+
+    private var transcriptActions: TranscriptActions {
+        TranscriptActions(
+            transcripts: model.state.transcripts, working: model.state.transcribing, available: model.canTranscribe,
+            onTranscribe: { model.transcribe($0) }, onRetry: { model.retryTranscript($0) }
+        )
     }
 
     /// Сеть и прогресс отправок — для SyncLine под своими записями.
@@ -234,7 +248,9 @@ struct MainScreen: View {
             onPerson: { model.openPerson($0) },
             onUntagMe: { model.untagMe($0.id) },
             onWitness: { post, yes in model.witness(post.id, confirm: yes) },
-            onSeries: { model.openSeries($0) }
+            onSeries: { model.openSeries($0) },
+            onNotes: { model.openNotes($0.id) },
+            canNote: { model.canNote($0) }
         )
     }
 
@@ -316,6 +332,13 @@ struct MainScreen: View {
         Binding(
             get: { model.state.editingPostId.flatMap { model.state.findPost($0) } },
             set: { if $0 == nil && model.state.editingPostId != nil { model.cancelEdit() } }
+        )
+    }
+
+    private var notesShown: Binding<Bool> {
+        Binding(
+            get: { model.state.notesSheet != nil },
+            set: { if !$0 { model.closeNotes() } }
         )
     }
 

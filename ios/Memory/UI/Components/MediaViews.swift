@@ -89,6 +89,20 @@ struct PostMediaView: View {
     @State private var page = 0
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            carousel
+            // Подпись того фото, что сейчас на экране
+            let caption = media.indices.contains(page) ? media[page].caption : (media.first?.caption ?? "")
+            if !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(caption).textStyle(.bodySmall, Palette.mist)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var carousel: some View {
         if media.count == 1 {
             // Увеличение — внутри рамки карточки: рамка обрезает
             MediaTile(attachment: media[0]) { onOpen(media[0]) }
@@ -182,8 +196,29 @@ struct MediaViewer: View {
             if attachment.kind == .photo {
                 PhotoTagsLayer(attachment: attachment, onPerson: onPerson)
             }
+            // Подпись к фото — внизу, поверх затемнения
+            if !attachment.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                VStack {
+                    Spacer()
+                    Text(attachment.caption).textStyle(.body, Palette.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 18)
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+                }
+                .allowsHitTesting(false)
+            }
             RoundGlyphButton(icon: .close, strong: true, action: onClose)
                 .padding(12)
+            // Видео — текстом: вверху, рядом с крестиком (внизу — кнопки плеера)
+            if attachment.kind == .video {
+                TranscriptLine(attachment: attachment, onDark: true)
+                    .padding(8)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.leading, 68)
+                    .padding(.top, 14)
+                    .padding(.trailing, 16)
+            }
         }
         .onAppear {
             if attachment.kind == .video {

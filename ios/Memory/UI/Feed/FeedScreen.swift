@@ -41,8 +41,11 @@ struct FeedScreen: View {
             onVote: { model.votePost(post.id, $0) },
             onClosePoll: mine ? { model.closePostPoll(post.id) } : nil,
             menu: ownMenu(post),
-            onReport: mine ? nil : { model.reportPost(post) }
+            onReport: mine ? nil : { model.reportPost(post) },
+            onWhy: { model.showWhy(post.id) }
         )
+        // Карточка появилась на экране — просмотр для статистики автора
+        .onAppear { if !mine { model.sawPost(post.id) } }
     }
 
     private var exploreTitle: some View {
@@ -121,6 +124,58 @@ struct FeedScreen: View {
                     NetNoticeCard(text: notice) { model.dismissNetNotice() }
                 }
 
+                // Какую ленту смотреть: «Друзья», «Для вас», свои
+                FeedChoiceRow(model: model)
+                let choice = FeedChoice.of(state.feedChoice)
+                if choice != .friends {
+                    let list = rankedFeed(state, choice)
+                    if list.isEmpty { FeedEmptyCard(model: model, choice: choice) }
+                    ForEach(list, id: \.rankedKey) { post in
+                        feedCard(post, state)
+                    }
+                    FeedFooter(paging: state.feedPaging) { model.loadMoreFeed() }
+                        .task(id: footerKey(state)) {
+                            model.loadMoreFeed()
+                            if state.feedPaging.end { model.loadMoreExplore() }
+                        }
+                } else {
+                friendsFeed(state)
+                }
+            }
+            .padding(.top, 12)
+            .padding(.bottom, tabBarSpace)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        // Потянули вниз — свежее с сервера
+        .refreshable {
+            // Дочитанное — под отметку «Новое закончилось»
+            model.restartFeedEnd()
+            await model.refreshFeedNow()
+        }
+        .shareSheet($sharing)
+        .sheet(isPresented: whyShown) {
+            if let id = model.state.whyPostId, let post = model.state.findPost(id) {
+                WhySheet(model: model, post: post)
+            }
+        }
+        .sheet(isPresented: editorShown) {
+            if let id = model.state.feedEditorId {
+                FeedEditorSheet(model: model, existing: model.state.customFeeds.first { $0.id == id })
+            }
+        }
+    }
+
+    private var whyShown: Binding<Bool> {
+        Binding(get: { model.state.whyPostId != nil }, set: { if !$0 { model.closeWhy() } })
+    }
+
+    private var editorShown: Binding<Bool> {
+        Binding(get: { model.state.feedEditorId != nil }, set: { if !$0 { model.closeFeedEditor() } })
+    }
+
+    /// «Друзья»: по времени, с «Лентой с концом» и «Интересным» в конце.
+    @ViewBuilder
+    private func friendsFeed(_ state: UiState) -> some View {
                 // «Лента с концом»: сверху новое с прошлого раза, потом отметка; виденное — свёрнуто
                 let parts = FeedEnd.split(state.feedWithOlder, mark: state.feedMark, meId: state.me.id)
                 let ended = state.feedMark != nil
@@ -155,24 +210,14 @@ struct FeedScreen: View {
                     }
                     exploreFooter(state)
                 }
-            }
-            .padding(.top, 12)
-            .padding(.bottom, tabBarSpace)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        // Потянули вниз — свежее с сервера
-        .refreshable {
-            // Дочитанное — под отметку «Новое закончилось»
-            model.restartFeedEnd()
-            await model.refreshFeedNow()
-        }
-        .shareSheet($sharing)
     }
 }
 
 private extension Post {
     /// Ключ записи в «Интересном» — отдельный от ключей ленты.
     var exploreKey: String { "x\(id)" }
+    /// Ключ записи в «Для вас» и своих лентах.
+    var rankedKey: String { "r\(id)" }
 }
 
 /// Низ ленты появился, подгрузилось старое или вернулась сеть — пробовать дальше.
@@ -329,6 +374,8 @@ struct PostCard: View {
     var menu: [GlassAction] = []
     /// Пожаловаться на чужую запись — пункт в меню «⋯»; nil — пункта нет.
     var onReport: (() -> Void)? = nil
+    /// «Почему я это вижу» — пункт в меню «⋯» в ленте; nil — пункта нет.
+    var onWhy: (() -> Void)? = nil
 
     @State private var showMenu = false
     /// Место записи на карте во весь экран.
@@ -349,6 +396,12 @@ struct PostCard: View {
         if let links {
             list.append(GlassAction(icon: .share, title: t("Поделиться ссылкой")) { links.onShareLink(post) })
             list.append(GlassAction(icon: .link, title: t("Скопировать ссылку")) { links.onCopyLink(post) })
+        }
+        if let links, links.canNote(post) {
+            list.append(GlassAction(icon: .edit, title: post.author.id == links.meId ? t("Заметки читателей") : t("Добавить контекст")) { links.onNotes(post) })
+        }
+        if let onWhy {
+            list.append(GlassAction(icon: .info, title: t("Почему я это вижу"), action: onWhy))
         }
         if let onReport {
             list.append(GlassAction(icon: .flag, title: t("Пожаловаться"), destructive: true, action: onReport))
@@ -422,6 +475,10 @@ struct PostCard: View {
                 }
                 StickerRow(stickers: post.media.filter(\.sticker))
                 PostFiles(files: post.media.filter { $0.kind == .document })
+                // «Заметка читателей»: контекст, который люди отметили полезным
+                if let note = post.note {
+                    NoteCard(note: note) { links?.onNotes(post) }
+                }
                 if let seed = post.artSeed {
                     Nebula(seed: seed)
                         .frame(height: 200)

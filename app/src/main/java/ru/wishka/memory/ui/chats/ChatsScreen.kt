@@ -98,6 +98,8 @@ fun ChatsScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues)
                 ) { section = 2 }
             }
         }
+        // «Мгновения» друзей — над перепиской
+        if (section == 0) item(key = "moments") { MomentsRow(vm, state) }
         if (calls) {
             callLogItems(vm, state) { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
             return@LazyColumn

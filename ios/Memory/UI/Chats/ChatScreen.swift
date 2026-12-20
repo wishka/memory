@@ -555,11 +555,16 @@ private struct Bubble: View {
                 }
                 if !visual.isEmpty {
                     MediaGrid(items: visual, onOpen: onOpen)
+                    // Видео — можно прочитать текстом
+                    ForEach(visual.filter { Transcripts.eligible($0) }) { v in
+                        TranscriptLine(attachment: v).padding(.horizontal, 8)
+                    }
                 }
                 ForEach(stickers) { StickerView(attachment: $0, size: 120) }
                 ForEach(documents) { doc in
                     if doc.voice {
                         VoiceBubble(attachment: doc)
+                        TranscriptLine(attachment: doc).padding(.horizontal, 8)
                     } else {
                         DocumentRow(attachment: doc) { onOpen(doc) }
                             .frame(maxWidth: 260)

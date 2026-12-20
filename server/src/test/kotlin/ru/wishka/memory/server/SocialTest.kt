@@ -459,4 +459,137 @@ open class SocialTest {
         assertEquals(204, call("DELETE", "/v1/capsules/$capsule", b.access).code)
         assertEquals(0, items(call("GET", "/v1/capsules", a.access)).length())
     }
+
+    /** «Мгновения»: одно на человека, сутки, видно подписчикам; закрытый профиль — только принятым. */
+    @Test
+    fun momentsLiveADay() {
+        val a = register("anna")
+        val b = register("boris")
+        val c = register("clara")
+        call("PUT", "/v1/users/${a.id}/follow", b.access)
+        assertEquals(400, call("PUT", "/v1/me/moment", a.access, JSONObject().put("text", " ")).code)
+        assertEquals(400, call("PUT", "/v1/me/moment", a.access, JSONObject().put("text", "x".repeat(61))).code)
+        val made = call("PUT", "/v1/me/moment", a.access, JSONObject().put("text", "  Еду к морю  ").put("emoji", "🌊"))
+        assertEquals(200, made.code)
+        assertEquals("Еду к морю", made.json().getString("text"))
+        // Борис подписан — видит; Клара — нет
+        val seen = items(call("GET", "/v1/moments", b.access))
+        assertEquals(1, seen.length())
+        assertEquals(a.id, seen.getJSONObject(0).getInt("user"))
+        assertEquals("🌊", seen.getJSONObject(0).getString("emoji"))
+        assertEquals(0, items(call("GET", "/v1/moments", c.access)).length())
+        // Новое заменяет прежнее
+        now += 1000
+        call("PUT", "/v1/me/moment", a.access, JSONObject().put("text", "Уже на месте"))
+        assertEquals("Уже на месте", items(call("GET", "/v1/moments", a.access)).getJSONObject(0).getString("text"))
+        // Удалили — пропало
+        assertEquals(204, call("DELETE", "/v1/me/moment", a.access).code)
+        assertEquals(0, items(call("GET", "/v1/moments", b.access)).length())
+        // Через сутки — тоже (токен живёт 15 минут, поэтому вход заново)
+        call("PUT", "/v1/me/moment", a.access, JSONObject().put("text", "Снова"))
+        now += 24 * 60 * 60_000L + 1
+        val fresh = call("POST", "/v1/auth/login", null, JSONObject().put("login", "boris").put("password", "secret1")).json().getString("access")
+        assertEquals(0, items(call("GET", "/v1/moments", fresh)).length())
+    }
+
+    /** Статистика автора: просмотры (один человек — один), «нравится», комментарии, подписчики, лучшие записи. */
+    @Test
+    fun authorStats() {
+        val a = register("anna")
+        val b = register("boris")
+        val c = register("clara")
+        call("PUT", "/v1/users/${a.id}/follow", b.access)
+        call("PUT", "/v1/users/${a.id}/follow", c.access)
+        now += 1000
+        val quiet = call("POST", "/v1/posts", a.access, JSONObject().put("text", "тихая")).json().getLong("id")
+        now += 1000
+        val loud = call("POST", "/v1/posts", a.access, JSONObject().put("text", "громкая")).json().getLong("id")
+        // Просмотры: Борис дважды — считается один; свою Анна не накручивает
+        call("POST", "/v1/views", b.access, JSONObject().put("ids", JSONArray().put(loud).put(quiet)))
+        call("POST", "/v1/views", b.access, JSONObject().put("ids", JSONArray().put(loud)))
+        call("POST", "/v1/views", c.access, JSONObject().put("ids", JSONArray().put(loud)))
+        call("POST", "/v1/views", a.access, JSONObject().put("ids", JSONArray().put(loud)))
+        call("PUT", "/v1/posts/$loud/like", b.access)
+        call("POST", "/v1/posts/$loud/comments", c.access, JSONObject().put("text", "огонь"))
+
+        val s = call("GET", "/v1/me/stats", a.access, query = mapOf("days" to "7")).json()
+        assertEquals(7, s.getInt("days"))
+        assertEquals(2, s.getInt("posts"))
+        assertEquals(3, s.getInt("views"))
+        assertEquals(1, s.getInt("likes"))
+        assertEquals(1, s.getInt("comments"))
+        assertEquals(2, s.getInt("followers"))
+        assertEquals(2, s.getInt("newFollowers"))
+        assertEquals(7, s.getJSONArray("byDay").length())
+        assertEquals(24, s.getJSONArray("byHour").length())
+        assertEquals(3, (0 until 7).sumOf { s.getJSONArray("byDay").getInt(it) })
+        val top = s.getJSONArray("top").getJSONObject(0)
+        assertEquals(loud, top.getLong("id"))
+        assertEquals(2, top.getInt("views"))
+        // Чужую статистику не узнать: у Бориса своих записей нет
+        assertEquals(0, call("GET", "/v1/me/stats", b.access).json().getInt("views"))
+    }
+
+    /** Заметки читателей: автор скрыт, свою запись не дополняют, показывают по оценкам «полезно». */
+    @Test
+    fun readerNotes() {
+        val a = register("anna")
+        val b = register("boris")
+        val raters = listOf(register("clara"), register("dima"), register("egor"))
+        val post = call("POST", "/v1/posts", a.access, JSONObject().put("text", "Эверест — 8848 м")).json().getLong("id")
+        fun note(t: Who, text: String, postId: Long = post) =
+            call("POST", "/v1/posts/$postId/notes", t.access, JSONObject().put("text", text).put("source", "https://example.org/everest"))
+
+        assertEquals(403, note(a, "Свою запись не дополняют").code)
+        assertEquals(400, note(b, "Коротко").code)
+        assertEquals(400, call("POST", "/v1/posts/$post/notes", b.access, JSONObject().put("text", "Источник не ссылка тут").put("source", "javascript:alert(1)")).code)
+        val created = note(b, "С 2020 года официальная высота — 8848,86 м")
+        assertEquals(201, created.code)
+        val id = created.json().getLong("id")
+        assertEquals(409, note(b, "Ещё одна заметка к той же записи").code)
+
+        val seen = call("GET", "/v1/posts/$post/notes", raters[0].access).json()
+        val first = seen.getJSONArray("items").getJSONObject(0)
+        assertEquals(false, first.getBoolean("shown"))
+        assertEquals(true, first.getBoolean("canRate"))
+        assertEquals(false, first.getBoolean("mine"))
+        assertTrue(!first.has("author"))
+        assertEquals(true, call("GET", "/v1/posts/$post/notes", b.access).json().getJSONArray("items").getJSONObject(0).getBoolean("mine"))
+        assertEquals(false, call("GET", "/v1/posts/$post/notes", a.access).json().getBoolean("canWrite"))
+
+        // Автор записи и автор заметки не оценивают
+        assertEquals(403, call("PUT", "/v1/notes/$id/rating", a.access, JSONObject().put("helpful", false)).code)
+        assertEquals(403, call("PUT", "/v1/notes/$id/rating", b.access, JSONObject().put("helpful", true)).code)
+        // Пока «полезно» мало — в записи заметки нет
+        call("PUT", "/v1/notes/$id/rating", raters[0].access, JSONObject().put("helpful", true))
+        call("PUT", "/v1/notes/$id/rating", raters[1].access, JSONObject().put("helpful", true))
+        assertTrue(!call("GET", "/v1/posts/$post", raters[2].access).json().has("note"))
+        val rated = call("PUT", "/v1/notes/$id/rating", raters[2].access, JSONObject().put("helpful", true)).json()
+        assertEquals(3, rated.getInt("helpful"))
+        assertEquals("helpful", rated.getString("rating"))
+        assertTrue(rated.getBoolean("shown"))
+        val shown = call("GET", "/v1/posts/$post", a.access).json().getJSONObject("note")
+        assertEquals("С 2020 года официальная высота — 8848,86 м", shown.getString("text"))
+        assertEquals("https://example.org/everest", shown.getString("source"))
+        assertTrue(!shown.has("author"))
+        // И в ленте автора
+        val feed = call("GET", "/v1/users/${a.id}/posts", raters[0].access).json().getJSONArray("items")
+        assertTrue((0 until feed.length()).any { feed.getJSONObject(it).has("note") })
+        // Передумал: снял оценку — заметку больше не показывают
+        assertEquals(200, call("DELETE", "/v1/notes/$id/rating", raters[2].access).code)
+        assertTrue(!call("GET", "/v1/posts/$post", a.access).json().has("note"))
+
+        // Не больше 5 заметок в сутки
+        repeat(4) { i ->
+            val other = call("POST", "/v1/posts", a.access, JSONObject().put("text", "Запись $i")).json().getLong("id")
+            assertEquals(201, note(b, "Контекст к записи номер $i", other).code)
+        }
+        val sixth = call("POST", "/v1/posts", a.access, JSONObject().put("text", "Шестая")).json().getLong("id")
+        assertEquals(429, note(b, "Шестая заметка за сутки", sixth).code)
+
+        // Удаляет только автор заметки
+        assertEquals(403, call("DELETE", "/v1/notes/$id", a.access).code)
+        assertEquals(204, call("DELETE", "/v1/notes/$id", b.access).code)
+        assertEquals(0, call("GET", "/v1/posts/$post/notes", raters[0].access).json().getJSONArray("items").length())
+    }
 }

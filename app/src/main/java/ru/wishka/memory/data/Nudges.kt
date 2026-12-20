@@ -288,6 +288,9 @@ object Nudges {
             "series" -> Nudge(NudgeKind.Friends, actor.name, tf(g(actor, "%s выложил продолжение «%s»", "%s выложила продолжение «%s»"), firstName(actor), body.substringAfter(" · ")), NudgeTarget.Post, data["postId"]?.toLongOrNull() ?: 0)
             "capsule_sealed" -> Nudge(NudgeKind.Friends, actor.name, tf(g(actor, "%s оставил вам капсулу встречи — откроется, когда увидитесь", "%s оставила вам капсулу встречи — откроется, когда увидитесь"), firstName(actor)), NudgeTarget.Capsules)
             "capsule_open" -> Nudge(NudgeKind.Friends, actor.name, tf("Вы встретились с %s — капсулы открылись ✦", firstName(actor)), NudgeTarget.Capsules)
+            // «Заметки читателей»: под записью показали контекст; автор заметки скрыт
+            "post_note" -> Nudge(NudgeKind.Friends, t("Читатели добавили контекст"), body.ifEmpty { t("К вашей записи") }, NudgeTarget.Post, data["postId"]?.toLongOrNull() ?: 0)
+            "note_shown" -> Nudge(NudgeKind.Friends, t("Вашу заметку показывают"), body, NudgeTarget.Post, data["postId"]?.toLongOrNull() ?: 0)
             // Звонят: нажатие открывает приложение — звонок там уже на экране
             "call" -> incomingCall(actor, data["video"] == "1")
             "missed_call" -> missedCall(actor, data["video"] == "1", 0)

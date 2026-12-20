@@ -485,10 +485,60 @@ final class Api {
         posts(try await getJson("/v1/me/scheduled")).items
     }
 
+    /// Живой чат группы: последние (или новее after) и сколько участников на связи.
+    func communityChat(_ id: Int, after: Int64 = 0) async throws -> (items: [RoomMessage], online: Int) {
+        let o = try await getJson("/v1/communities/\(id)/chat" + (after > 0 ? "?after=\(after)" : ""))
+        return (Json.objects(o, "items").map(LiveChat.of), Json.int(o, "online"))
+    }
+
+    /// Статистика автора за days дней; часы — в местное время.
+    func stats(days: Int, offsetHours: Int) async throws -> AuthorStats {
+        AuthorStatsMath.parse(try await getJson("/v1/me/stats", ["days": "\(days)"]), offsetHours: offsetHours)
+    }
+
+    /// «Мгновения»: мои и тех, на кого я подписан, за сутки.
+    func moments() async throws -> [Moment] {
+        let o = try await getJson("/v1/moments")
+        return Json.objects(o, "items").map { m in
+            _ = Directory.remember(Json.object(m, "authorInfo"))
+            return Moment(userId: Directory.local(Json.int(m, "user")), text: Json.string(m, "text"),
+                          emoji: Json.string(m, "emoji"), createdAt: Json.date(Json.long(m, "createdAt")) ?? Date())
+        }
+    }
+
     /// Серия целиком: части, которые мне видны, по порядку; жду ли продолжения.
     func series(_ id: Int64) async throws -> (posts: [Post], following: Bool) {
         let o = try await getJson("/v1/series/\(id)")
         return (posts(o).items, Json.bool(o, "following"))
+    }
+
+    // MARK: - Заметки читателей
+
+    /// Заметки к записи (показанные сверху) и можно ли мне написать свою.
+    func notes(_ postId: Int64) async throws -> (items: [NoteItem], canWrite: Bool) {
+        let o = try await getJson("/v1/posts/\(postId)/notes")
+        return (Json.objects(o, "items").map(ReaderNotes.parse), Json.bool(o, "canWrite"))
+    }
+
+    func addNote(_ postId: Int64, text: String, source: String, key: String) async throws -> NoteItem {
+        ReaderNotes.parse(try await sendJson("POST", "/v1/posts/\(postId)/notes", ["text": text, "source": source], key: key))
+    }
+
+    /// helpful: true/false — оценить, nil — снять оценку.
+    func rateNote(_ noteId: Int64, helpful: Bool?) async throws -> NoteItem {
+        if let helpful {
+            return ReaderNotes.parse(try await sendJson("PUT", "/v1/notes/\(noteId)/rating", ["helpful": helpful], key: nil))
+        }
+        return ReaderNotes.parse(try await sendJson("DELETE", "/v1/notes/\(noteId)/rating", [:], key: nil))
+    }
+
+    func deleteNote(_ noteId: Int64) async throws {
+        _ = try await sendJson("DELETE", "/v1/notes/\(noteId)", [:], key: nil)
+    }
+
+    /// Одна запись — свежая (например, когда под ней появилась заметка).
+    func post(_ postId: Int64) async throws -> Post? {
+        codec().postOf(try await getJson("/v1/posts/\(postId)"))
     }
 
     /// «Капсулы встречи»: отправленные и полученные (запечатанные мне — без текста).
@@ -608,6 +658,7 @@ struct ApiCodec {
             tags.append(t)
         }
         o["tags"] = tags
+        if !a.caption.isEmpty { o["caption"] = a.caption }
         return o
     }
 
@@ -630,6 +681,7 @@ struct ApiCodec {
         a.tags = Json.objects(o, "tags").map { t in
             PhotoTag(userId: Json.int(t, "user"), x: Json.double(t, "x", 0.5), y: Json.double(t, "y", 0.5))
         }
+        a.caption = Json.string(o, "caption")
         return a
     }
 
@@ -1071,6 +1123,10 @@ struct ApiCodec {
         p.series = Json.object(o, "series").flatMap { s -> SeriesRef? in
             let id = Json.long(s, "id")
             return id > 0 ? SeriesRef(id: id, title: Json.string(s, "title"), part: max(1, Json.int(s, "part")), following: Json.bool(s, "following")) : nil
+        }
+        p.note = Json.object(o, "note").flatMap { n -> ReaderNote? in
+            let text = Json.string(n, "text")
+            return text.isEmpty ? nil : ReaderNote(id: Json.long(n, "id"), text: text, source: Json.string(n, "source"))
         }
         return p
     }

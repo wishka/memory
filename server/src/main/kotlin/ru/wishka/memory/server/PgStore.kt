@@ -574,6 +574,110 @@ class PgStore(url: String, user: String, password: String) : Store {
         return query("SELECT series FROM series_follows WHERE user_id = ? AND series IN ($marks)", userId, *series.toTypedArray()) { it.getLong(1) }.toSet()
     }
 
+    private val noteCols = "n.id, n.post_id, n.author, n.created, n.text, n.source, " +
+        "(SELECT COUNT(*) FROM note_ratings r WHERE r.note_id = n.id AND r.helpful), " +
+        "(SELECT COUNT(*) FROM note_ratings r WHERE r.note_id = n.id AND NOT r.helpful)"
+
+    private fun noteOf(r: ResultSet) = NoteRow(
+        r.getLong(1), r.getLong(2), r.getInt(3), r.getLong(4), r.getString(5), r.getString(6), r.getInt(7), r.getInt(8),
+    )
+
+    override fun addNote(postId: Long, author: Int, created: Long, text: String, source: String): NoteRow = query(
+        "INSERT INTO post_notes (post_id, author, created, text, source) VALUES (?, ?, ?, ?, ?) RETURNING id",
+        postId, author, created, text, source,
+    ) { it.getLong(1) }.first().let { NoteRow(it, postId, author, created, text, source) }
+
+    override fun note(id: Long) = query("SELECT $noteCols FROM post_notes n WHERE n.id = ?", id, map = ::noteOf).firstOrNull()
+
+    override fun notesOf(postId: Long) = query("SELECT $noteCols FROM post_notes n WHERE n.post_id = ? ORDER BY n.id", postId, map = ::noteOf)
+
+    override fun deleteNote(id: Long) {
+        update("DELETE FROM post_notes WHERE id = ?", id)
+    }
+
+    override fun notesBy(author: Int, since: Long): Int =
+        query("SELECT COUNT(*) FROM post_notes WHERE author = ? AND created >= ?", author, since) { it.getInt(1) }.first()
+
+    override fun rateNote(noteId: Long, userId: Int, helpful: Boolean, at: Long) {
+        update(
+            "INSERT INTO note_ratings (note_id, user_id, helpful, at) SELECT id, ?, ?, ? FROM post_notes WHERE id = ? " +
+                "ON CONFLICT (note_id, user_id) DO UPDATE SET helpful = EXCLUDED.helpful, at = EXCLUDED.at",
+            userId, helpful, at, noteId,
+        )
+    }
+
+    override fun unrateNote(noteId: Long, userId: Int) {
+        update("DELETE FROM note_ratings WHERE note_id = ? AND user_id = ?", noteId, userId)
+    }
+
+    override fun noteRatings(userId: Int, noteIds: Collection<Long>): Map<Long, Boolean> {
+        if (noteIds.isEmpty()) return emptyMap()
+        val marks = noteIds.joinToString(",") { "?" }
+        return query("SELECT note_id, helpful FROM note_ratings WHERE user_id = ? AND note_id IN ($marks)", userId, *noteIds.toTypedArray()) {
+            it.getLong(1) to it.getBoolean(2)
+        }.toMap()
+    }
+
+    override fun recordViews(viewer: Int, postIds: Collection<Long>, at: Long) {
+        postIds.distinct().forEach { id ->
+            update("INSERT INTO post_views (post_id, viewer, at) SELECT id, ?, ? FROM posts WHERE id = ? ON CONFLICT DO NOTHING", viewer, at, id)
+        }
+    }
+
+    override fun viewCounts(postIds: Collection<Long>): Map<Long, Int> {
+        if (postIds.isEmpty()) return emptyMap()
+        val marks = postIds.joinToString(",") { "?" }
+        return query("SELECT post_id, COUNT(*) FROM post_views WHERE post_id IN ($marks) GROUP BY post_id", *postIds.toTypedArray()) {
+            it.getLong(1) to it.getInt(2)
+        }.toMap()
+    }
+
+    override fun viewTimes(author: Int, since: Long, limit: Int): List<Long> = query(
+        "SELECT v.at FROM post_views v JOIN posts p ON p.id = v.post_id WHERE p.author = ? AND v.at >= ? ORDER BY v.at DESC LIMIT ?",
+        author, since, limit,
+    ) { it.getLong(1) }.reversed()
+
+    private fun communityMessageOf(r: ResultSet) = CommunityMessageRow(r.getLong(1), r.getInt(2), r.getInt(3), r.getLong(4), r.getString(5))
+
+    override fun addCommunityMessage(community: Int, author: Int, created: Long, body: String): CommunityMessageRow = query(
+        "INSERT INTO community_chat (community, author, created, body) VALUES (?, ?, ?, ?) RETURNING id, community, author, created, body",
+        community, author, created, body, map = ::communityMessageOf,
+    ).first()
+
+    override fun communityMessage(id: Long) =
+        query("SELECT id, community, author, created, body FROM community_chat WHERE id = ?", id, map = ::communityMessageOf).firstOrNull()
+
+    override fun communityMessages(community: Int, after: Long?, before: Long?, limit: Int): List<CommunityMessageRow> = when {
+        after != null -> query(
+            "SELECT id, community, author, created, body FROM community_chat WHERE community = ? AND id > ? ORDER BY id LIMIT ?",
+            community, after, limit, map = ::communityMessageOf,
+        )
+        else -> query(
+            "SELECT id, community, author, created, body FROM community_chat WHERE community = ? AND id < ? ORDER BY id DESC LIMIT ?",
+            community, before ?: Long.MAX_VALUE, limit, map = ::communityMessageOf,
+        ).reversed()
+    }
+
+    override fun deleteCommunityMessage(id: Long) { update("DELETE FROM community_chat WHERE id = ?", id) }
+
+    override fun setMoment(userId: Int, body: String, created: Long) {
+        update(
+            "INSERT INTO moments (user_id, body, created) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET body = EXCLUDED.body, created = EXCLUDED.created",
+            userId, body, created,
+        )
+    }
+
+    override fun clearMoment(userId: Int) { update("DELETE FROM moments WHERE user_id = ?", userId) }
+
+    override fun moments(users: Collection<Int>, since: Long): List<MomentRow> {
+        if (users.isEmpty()) return emptyList()
+        val marks = users.joinToString(",") { "?" }
+        return query(
+            "SELECT user_id, body, created FROM moments WHERE created >= ? AND user_id IN ($marks) ORDER BY created DESC",
+            since, *users.toTypedArray(),
+        ) { MomentRow(it.getInt(1), it.getString(2), it.getLong(3)) }
+    }
+
     private val capsuleCols = "id, author, recipient, created, body, opened"
     private fun capsuleOf(r: ResultSet) = CapsuleRow(r.getLong(1), r.getInt(2), r.getInt(3), r.getLong(4), r.getString(5), r.getLong(6))
 
@@ -600,7 +704,7 @@ class PgStore(url: String, user: String, password: String) : Store {
     fun wipe() {
         tx { c ->
             c.createStatement().use { st ->
-                st.execute("TRUNCATE capsules, series_follows, highlights, community_members, communities, reports, blocks, close_friends, story_views, stories, comment_likes, comments, follows, idem, uploads, messages, members, chats, likes, posts, devices, users RESTART IDENTITY")
+                st.execute("TRUNCATE note_ratings, post_notes, post_views, community_chat, moments, capsules, series_follows, highlights, community_members, communities, reports, blocks, close_friends, story_views, stories, comment_likes, comments, follows, idem, uploads, messages, members, chats, likes, posts, devices, users RESTART IDENTITY")
                 st.execute("ALTER SEQUENCE user_seq RESTART WITH 100001")
                 st.execute("ALTER SEQUENCE post_seq RESTART WITH 10000001")
                 st.execute("ALTER SEQUENCE comment_seq RESTART WITH 10000001")

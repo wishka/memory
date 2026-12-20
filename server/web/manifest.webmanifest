@@ -1,0 +1,9 @@
+{
+  "name": "Memory",
+  "short_name": "Memory",
+  "start_url": "/#/feed",
+  "display": "standalone",
+  "background_color": "#0f1024",
+  "theme_color": "#0f1024",
+  "icons": [{ "src": "/web/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
