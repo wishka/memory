@@ -6288,7 +6288,9 @@ final class AppModel {
                 let n = try await self.net.api.addNote(sheet.postId, text: text.trimmingCharacters(in: .whitespacesAndNewlines),
                                                        source: source.trimmingCharacters(in: .whitespacesAndNewlines), key: UUID().uuidString)
                 if self.state.notesSheet?.postId == sheet.postId {
-                    self.state.notesSheet?.items = ReaderNotes.sorted((self.state.notesSheet?.items ?? []) + [n])
+                    // Сначала читаем, потом пишем: «x?.y = …x…» в одном выражении — двойной доступ к state и падение
+                    let items = ReaderNotes.sorted((self.state.notesSheet?.items ?? []) + [n])
+                    self.state.notesSheet?.items = items
                     self.state.notesSheet?.canWrite = false
                 }
                 done(nil)
@@ -6304,7 +6306,8 @@ final class AppModel {
         let next: Bool? = before.rating == helpful ? nil : helpful
         let put: (NoteItem) -> Void = { [weak self] n in
             guard let self, self.state.notesSheet?.postId == sheet.postId else { return }
-            self.state.notesSheet?.items = (self.state.notesSheet?.items ?? []).map { $0.id == noteId ? n : $0 }
+            let items = (self.state.notesSheet?.items ?? []).map { $0.id == noteId ? n : $0 }
+            self.state.notesSheet?.items = items
         }
         put(ReaderNotes.rated(before, next))
         Task { @MainActor [weak self] in
@@ -6452,7 +6455,9 @@ final class AppModel {
         let m = RoomMessage(id: roomSeq, communityId: room.communityId, authorId: state.me.id, text: clean,
                             sentAt: Int64(clock().timeIntervalSince1970 * 1000), replyTo: replyTo, pending: server)
         roomSeq -= 1
-        state.liveRoom?.messages = Array(((state.liveRoom?.messages ?? []) + [m]).suffix(LiveChat.keep))
+        // Сначала читаем, потом пишем: «x?.y = …x…» в одном выражении — двойной доступ к state и падение
+        let messages = Array(((state.liveRoom?.messages ?? []) + [m]).suffix(LiveChat.keep))
+        state.liveRoom?.messages = messages
         if server {
             var body: JSONObject = ["text": clean]
             if replyTo > 0 { body["replyTo"] = replyTo }
@@ -6498,7 +6503,8 @@ final class AppModel {
                                 sentAt: Int64(self.clock().timeIntervalSince1970 * 1000))
             self.roomSeq -= 1
             self.state.liveRoom?.messages.append(m)
-            self.state.liveRoom?.online = max(self.state.liveRoom?.online ?? 0, 2)
+            let online = max(self.state.liveRoom?.online ?? 0, 2)
+            self.state.liveRoom?.online = online
         }
     }
 
