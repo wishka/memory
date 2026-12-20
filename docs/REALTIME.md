@@ -35,6 +35,7 @@ Authorization: Bearer <access>
 | `call` | сервер | `id`, `state`, `from`, `video`, `user` | Звонок: `ringing` — звонят мне, `accepted`, `declined`, `cancelled` (не дождались — пропущенный), `ended` |
 | `live` | сервер | `id`, `state`, `live`, `viewers`, `hearts` | Эфир: `started` (подписчикам), `ended`, `counts` (зрители и сердечки — ведущему и зрителям) |
 | `live_comment` | сервер | `id`, `comment` | Комментарий в эфире (`author`, `name`, `text`, `at`) — всем в эфире, кроме заблокированных |
+| `community_chat` | сервер | `community`, `message` или `deleted` | Живой чат группы: новое сообщение (`id`, `author`, `text`, `sentAt`, `replyTo`, `authorInfo`) или номер удалённого — всем участникам на связи |
 
 Пример:
 

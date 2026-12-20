@@ -42,6 +42,11 @@ sealed class RtEvent {
         override val chatId: Int get() = 0
     }
 
+    /** Живой чат группы: новое сообщение (message) или удалённое (deleted). */
+    data class CommunityChat(val communityId: Int, val message: JSONObject?, val deleted: Long = 0) : RtEvent() {
+        override val chatId: Int get() = 0
+    }
+
     /** «Личное»: сообщение (по времени сервера) удалили на другом телефоне. */
     data class MessageDeleted(override val chatId: Int, val sentAt: Long) : RtEvent()
     /** «Личное» очистили на другом телефоне. */
@@ -60,6 +65,8 @@ sealed class RtEvent {
         is LiveComment -> JSONObject().put("type", "live_comment").put("id", liveId).put("comment", comment)
         is MessageDeleted -> JSONObject().put("type", "message_deleted").put("chat", chatId).put("sentAt", sentAt)
         is ChatCleared -> JSONObject().put("type", "chat_cleared").put("chat", chatId)
+        is CommunityChat -> JSONObject().put("type", "community_chat").put("community", communityId)
+            .put("message", message ?: JSONObject.NULL).put("deleted", deleted)
     }
 
     companion object {
@@ -80,6 +87,7 @@ sealed class RtEvent {
                 "live_comment" -> o.optJSONObject("comment")?.let { LiveComment(o.optLong("id"), it) }
                 "message_deleted" -> MessageDeleted(chat, o.optLong("sentAt"))
                 "chat_cleared" -> ChatCleared(chat)
+                "community_chat" -> CommunityChat(o.optInt("community"), o.optJSONObject("message"), o.optLong("deleted"))
                 else -> null
             }
         }

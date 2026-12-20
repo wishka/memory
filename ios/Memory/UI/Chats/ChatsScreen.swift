@@ -32,6 +32,8 @@ struct ChatsScreen: View {
             LazyVStack(spacing: 0) {
                 titleRow
                 sectionChips
+                // «Мгновения» друзей — над перепиской
+                if section == .chats { MomentsRow(model: model) }
 
                 if section == .calls {
                     CallLogList(model: model) { notice = $0 }

@@ -332,6 +332,14 @@ enum Nudges {
                          target: .capsules)
         case "capsule_open":
             return Nudge(kind: .friends, title: actor.name, text: tf("Вы встретились с %s — капсулы открылись ✦", actor.firstName), target: .capsules)
+        case "post_note":
+            // «Заметки читателей»: под записью показали контекст; автор заметки скрыт
+            let body = data["body"] ?? ""
+            return Nudge(kind: .friends, title: t("Читатели добавили контекст"), text: body.isEmpty ? t("К вашей записи") : body,
+                         target: .post, targetId: Int64(data["postId"] ?? "") ?? 0)
+        case "note_shown":
+            return Nudge(kind: .friends, title: t("Вашу заметку показывают"), text: data["body"] ?? "",
+                         target: .post, targetId: Int64(data["postId"] ?? "") ?? 0)
         case "prism":
             let prism = Prism(id: Int64(data["prismId"] ?? "") ?? 0, author: actor, caption: data["caption"] ?? "",
                               music: "", seed: 0, likes: 0, comments: 0)

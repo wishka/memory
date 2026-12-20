@@ -68,6 +68,8 @@ data class Attachment(
     val fps: Int = 0,
     /** Отмеченные на фото люди: где на снимке (доли 0…1) и кто. */
     val tags: List<PhotoTag> = emptyList(),
+    /** Подпись к этому фото в карусели (до 200 знаков); "" — без подписи. */
+    val caption: String = "",
 ) {
     /** Гифка: играет сама, без рамки «видео». */
     val isGif: Boolean
@@ -141,6 +143,8 @@ data class Post(
     val publishAt: Long = 0,
     /** «Продолжение следует»: часть серии; null — отдельная запись. */
     val series: SeriesRef? = null,
+    /** «Заметка читателей», которую показывают под записью; null — нет. */
+    val note: ReaderNote? = null,
 )
 
 /**

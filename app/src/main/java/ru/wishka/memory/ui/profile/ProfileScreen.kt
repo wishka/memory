@@ -1,6 +1,7 @@
 package ru.wishka.memory.ui.profile
 
 import ru.wishka.memory.ui.components.label
+import ru.wishka.memory.ui.components.compact
 import ru.wishka.memory.i18n.tf
 import ru.wishka.memory.i18n.t
 import androidx.compose.foundation.clickable
@@ -260,6 +261,12 @@ fun ProfileScreen(
                         Box(Modifier.clickable { vm.openProfileSection(ProfileSection.Tagged) }) {
                             SettingRow(LineIcon.PersonTag, t("Отметки на фото")) {
                                 Text("${state.taggedPosts.size}", style = MaterialTheme.typography.bodyMedium, color = Palette.Mist)
+                            }
+                        }
+                        FadeLine(Modifier.padding(horizontal = 16.dp))
+                        Box(Modifier.clickable { vm.openProfileSection(ProfileSection.Stats) }) {
+                            SettingRow(LineIcon.Eye, t("Статистика")) {
+                                Text(state.authorStats?.let { compact(it.views) } ?: "", style = MaterialTheme.typography.bodyMedium, color = Palette.Mist)
                             }
                         }
                         FadeLine(Modifier.padding(horizontal = 16.dp))

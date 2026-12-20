@@ -66,6 +66,26 @@ class Core(
         const val MAX_WITH = 5
         /** Длина резервного кода двухфакторного входа без дефиса: «abcd-efgh». */
         const val RECOVERY_LEN = 8
+        /** Заметки читателей: длина, сколько в сутки, сколько «полезно», чтобы показать. */
+        const val MIN_NOTE = 10
+        const val MAX_NOTE = 500
+        const val MAX_NOTES_PER_DAY = 5
+        const val NOTE_SHOW_MIN = 3
+        /** Статистика: сколько просмотров принять за раз и сколько смотреть записей и просмотров. */
+        const val MAX_VIEWS_BATCH = 200
+        const val STATS_POSTS = 1_000
+        const val STATS_VIEWS = 50_000
+        const val DAY = 24 * 60 * 60_000L
+        const val HOUR = 60 * 60_000L
+        /** Живой чат сообщества: длина сообщения и сколько можно в минуту. */
+        const val MAX_CHAT_TEXT = 1_000
+        const val MAX_CHAT_PER_MINUTE = 20
+        /** «Мгновение»: живёт сутки, до 60 знаков и короткий эмодзи. */
+        const val MOMENT_TTL = 24 * 60 * 60_000L
+        const val MAX_MOMENT = 60
+        const val MAX_MOMENT_EMOJI = 8
+        /** Подпись к одному фото в карусели. */
+        const val MAX_CAPTION = 200
         /** Название серии («Продолжение следует»). */
         const val MAX_SERIES_TITLE = 60
         /** Сколько частей серии смотреть, считая номер следующей. */
@@ -258,6 +278,8 @@ class Core(
         if (path == "/admin" && r.method == "GET") {
             return Resp(200, mapOf("Cache-Control" to "no-store", "X-Frame-Options" to "DENY"), AdminPage.HTML.toByteArray(), contentType = "text/html; charset=utf-8")
         }
+        // Веб-версия: «/» и её файлы «/web/…»
+        WebApp.serve(r.method, path)?.let { return it }
         if (path.startsWith("/v1/auth/")) return auth(Req(r.method, path, r.query, mapOf("Authorization" to (r.header("Authorization") ?: "")), r.body))
         if (r.method == "OPTIONS" && path == "/v1/uploads") {
             return empty(204, mapOf("Tus-Version" to TUS, "Tus-Max-Size" to MAX_UPLOAD.toString(), "Tus-Extension" to "creation,termination"))
@@ -379,6 +401,16 @@ class Core(
                 if (!canSee(me, author)) return error(403, "Закрытый профиль")
                 page(me, PageKind.Author(author), r)
             }
+            p.size == 4 && p[1] == "posts" && p[3] == "notes" -> {
+                val postId = p[2].toLongOrNull() ?: return error(404, "Нет такой записи")
+                when (r.method) {
+                    "GET" -> listNotes(me, postId)
+                    "POST" -> addNote(me, postId, r)
+                    else -> error(405, "Метод не поддерживается")
+                }
+            }
+            p.size == 3 && p[1] == "notes" && r.method == "DELETE" -> deleteNote(me, p[2].toLongOrNull() ?: 0)
+            p.size == 4 && p[1] == "notes" && p[3] == "rating" -> rateNote(me, p[2].toLongOrNull() ?: 0, r)
             p.size == 4 && p[1] == "posts" && p[3] == "comments" -> {
                 val post = p[2].toLongOrNull()?.let(store::post) ?: return error(404, "Нет такой записи")
                 if (!canSeePost(me, post)) return error(403, "Закрытый профиль")
@@ -422,6 +454,13 @@ class Core(
                 empty()
             }
             path == "/v1/posts" && r.method == "POST" -> idempotent(me, r) { createPost(me, r) }
+            // Одна запись — для ссылки на неё (веб-версия, «открыть по ссылке»)
+            p.size == 3 && p[1] == "posts" && r.method == "GET" -> {
+                val post = p[2].toLongOrNull()?.let(store::post) ?: return error(404, "Нет такой записи")
+                if (post.kind == "scheduled" && post.author != me) return error(404, "Нет такой записи")
+                if (!canSeePost(me, post)) return error(403, "Закрытый профиль")
+                json(postJson(post, store.likedBy(me, listOf(post.id)).isNotEmpty(), me, store.commentCounts(listOf(post.id))[post.id] ?: 0))
+            }
             p.size == 3 && p[1] == "posts" && r.method == "PATCH" -> {
                 val post = p[2].toLongOrNull()?.let(store::post) ?: return error(404, "Нет такой записи")
                 if (post.author != me) return error(403, "Не ваша запись")
@@ -442,18 +481,31 @@ class Core(
                     val o = runCatching { JSONObject(post.body) }.getOrDefault(JSONObject())
                     // У PRISM текст — подпись (caption)
                     o.put(if (post.kind == "prism") "caption" else "text", text).put("editedAt", clock())
-                    // keep — номера вложений, что остались (убрать можно, добавить — нет)
+                    // keep — номера вложений, что остались, в новом порядке (первое — обложка);
+                    // убрать и переставить можно, добавить — нет
                     val keep = body.optJSONArray("keep")
                     val media = o.optJSONArray("media")
                     if (keep != null && media != null) {
-                        val ids = (0 until keep.length()).map { keep.optString(it) }.toSet()
+                        val order = (0 until keep.length()).map { keep.optString(it) }.distinct()
+                        val byId = (0 until media.length()).mapNotNull { media.optJSONObject(it) }.associateBy { it.optString("id") }
                         val kept = JSONArray()
-                        for (i in 0 until media.length()) {
-                            val a = media.optJSONObject(i) ?: continue
-                            if (a.optString("id") in ids) kept.put(a)
-                            else purgeMedia(JSONObject().put("media", JSONArray().put(a)).toString())
+                        order.forEach { id -> byId[id]?.let(kept::put) }
+                        byId.filterKeys { it !in order }.values.forEach { a ->
+                            purgeMedia(JSONObject().put("media", JSONArray().put(a)).toString())
                         }
                         o.put("media", kept)
+                    }
+                    // captions — подписи к фото: { номер вложения: текст }; пустая — без подписи
+                    val captions = body.optJSONObject("captions")
+                    val now = o.optJSONArray("media")
+                    if (captions != null && now != null) {
+                        for (i in 0 until now.length()) {
+                            val a = now.optJSONObject(i) ?: continue
+                            val id = a.optString("id")
+                            if (!captions.has(id)) continue
+                            val c = captions.optString(id).trim().take(MAX_CAPTION)
+                            if (c.isEmpty()) a.remove("caption") else a.put("caption", c)
+                        }
                     }
                     store.updatePostBody(post.id, o.toString())
                 }
@@ -503,6 +555,24 @@ class Core(
                 }
                 json(communityJson(c, me))
             }
+            // Живой чат сообщества: docs/API.md → «Живой чат»
+            p.size == 4 && p[1] == "communities" && p[3] == "chat" -> {
+                val c = p[2].toIntOrNull()?.let(store::community)?.takeIf { communityVisible(me, it) } ?: return error(404, "Нет такой группы")
+                when (r.method) {
+                    "GET" -> communityChat(me, c, r)
+                    "POST" -> idempotent(me, r) { sayInCommunity(me, c, r) }
+                    else -> error(405, "GET или POST")
+                }
+            }
+            p.size == 5 && p[1] == "communities" && p[3] == "chat" && r.method == "DELETE" -> {
+                val c = p[2].toIntOrNull()?.let(store::community) ?: return error(404, "Нет такой группы")
+                val m = p[4].toLongOrNull()?.let(store::communityMessage)?.takeIf { it.community == c.id } ?: return error(404, "Нет такого сообщения")
+                // Своё — автор; любое — создатель группы
+                if (m.author != me && c.owner != me) return error(403, "Не ваше сообщение")
+                store.deleteCommunityMessage(m.id)
+                broadcastCommunity(c.id, JSONObject().put("type", "community_chat").put("community", c.id).put("deleted", m.id))
+                empty()
+            }
             p.size == 4 && p[1] == "communities" && p[3] == "posts" -> {
                 val c = p[2].toIntOrNull()?.let(store::community)?.takeIf { communityVisible(me, it) } ?: return error(404, "Нет такой группы")
                 if (r.method == "POST") idempotent(me, r) { createPost(me, r, c) } else communityPage(me, c, r)
@@ -515,6 +585,11 @@ class Core(
             }
             // Чек-ин со свидетелем: docs/API.md → «Вместе с»
             path == "/v1/me/witness" && r.method == "GET" -> witnessRequests(me)
+            path == "/v1/views" && r.method == "POST" -> recordViews(me, r)
+            path == "/v1/me/stats" && r.method == "GET" -> authorStats(me, r)
+            path == "/v1/moments" && r.method == "GET" -> moments(me)
+            path == "/v1/me/moment" && r.method == "PUT" -> setMoment(me, r)
+            path == "/v1/me/moment" && r.method == "DELETE" -> { store.clearMoment(me); empty() }
             path == "/v1/me/series" && r.method == "GET" -> json(JSONObject().put("items", JSONArray(mySeries(me))))
             p.size == 3 && p[1] == "series" && r.method == "GET" -> seriesPage(me, p[2].toLongOrNull())
             p.size == 4 && p[1] == "series" && p[3] == "follow" -> followSeries(me, p[2].toLongOrNull(), r.method)
@@ -799,6 +874,8 @@ class Core(
             val id = s.optLong("id")
             s.put("following", id > 0 && store.followedSeries(viewer, listOf(id)).isNotEmpty())
         }
+        // Заметка читателей, которую уже показывают (лучшая по оценкам)
+        if (row.kind == "post") shownNote(store.notesOf(row.id))?.let { o.put("note", noteJson(it, viewer, null, row)) }
         // Имена отмеченных «вместе с» — телефону, который их ещё не знает
         o.optJSONObject("checkIn")?.optJSONArray("with")?.let { w ->
             o.put("withInfo", JSONArray(ids(w).mapNotNull(::authorInfo)))
@@ -847,6 +924,8 @@ class Core(
                 if (up.owner != me || up.offset != up.length) return null
                 a.put("path", "/v1/uploads/" + up.id)
             }
+            // Подпись к фото — короткая
+            a.optString("caption").trim().take(MAX_CAPTION).let { if (it.isEmpty()) a.remove("caption") else a.put("caption", it) }
             out.put(a)
         }
         return out
@@ -947,6 +1026,217 @@ class Core(
         }
         val row = store.post(post.id) ?: return error(404, "Нет такой записи")
         return json(postJson(row, store.likedBy(me, listOf(row.id)).isNotEmpty(), me, store.commentCounts(listOf(row.id))[row.id] ?: 0))
+    }
+
+    // ── Заметки читателей ───────────────────────────────────────────
+
+    /** Показывают, когда «полезно» не меньше NOTE_SHOW_MIN и вдвое больше, чем «бесполезно». */
+    private fun shown(n: NoteRow) = n.helpful >= NOTE_SHOW_MIN && n.helpful >= 2 * n.unhelpful
+
+    private fun shownNote(notes: List<NoteRow>): NoteRow? =
+        notes.filter(::shown).maxWithOrNull(compareBy<NoteRow> { it.helpful - it.unhelpful }.thenBy { -it.id })
+
+    /** Автор заметки не раскрывается никому, кроме него самого. */
+    private fun noteJson(n: NoteRow, viewer: Int, rating: Boolean?, post: PostRow): JSONObject = JSONObject()
+        .put("id", n.id).put("postId", n.postId).put("text", n.text).put("source", n.source).put("createdAt", n.created)
+        .put("helpful", n.helpful).put("unhelpful", n.unhelpful).put("shown", shown(n))
+        .put("mine", n.author == viewer)
+        .put("canRate", n.author != viewer && post.author != viewer)
+        .put("rating", when (rating) { true -> "helpful"; false -> "unhelpful"; null -> JSONObject.NULL })
+
+    /** Записи, к которым можно писать заметки: обычные, видимые, не свои. */
+    private fun notablePost(me: Int, postId: Long): PostRow? =
+        store.post(postId)?.takeIf { it.kind == "post" && canSeePost(me, it) && canSee(me, it.author) }
+
+    private fun listNotes(me: Int, postId: Long): Resp {
+        val post = notablePost(me, postId) ?: return error(404, "Нет такой записи")
+        val notes = store.notesOf(postId)
+        val mine = store.noteRatings(me, notes.map { it.id })
+        // Показанные — сверху, дальше ждущие оценок
+        val sorted = notes.sortedWith(compareByDescending<NoteRow> { shown(it) }.thenByDescending { it.helpful - it.unhelpful }.thenBy { it.id })
+        return json(JSONObject().put("items", JSONArray(sorted.map { noteJson(it, me, mine[it.id], post) })).put("canWrite", post.author != me && notes.none { it.author == me }))
+    }
+
+    private fun addNote(me: Int, postId: Long, r: Req): Resp {
+        val post = notablePost(me, postId) ?: return error(404, "Нет такой записи")
+        if (post.author == me) return error(403, "К своей записи заметку не пишут")
+        val body = bodyJson(r) ?: return error(400, "Нужен JSON")
+        val text = body.optString("text").trim()
+        if (text.length < MIN_NOTE) return error(400, "Заметка короче $MIN_NOTE знаков")
+        if (text.length > MAX_NOTE) return error(400, "Заметка длиннее $MAX_NOTE знаков")
+        val source = body.optString("source").trim()
+        if (source.isNotEmpty() && (source.length > 500 || !Regex("^https?://\\S+$").matches(source))) return error(400, "Источник — ссылка http(s)")
+        if (store.notesOf(postId).any { it.author == me }) return error(409, "Вы уже написали заметку к этой записи")
+        if (store.notesBy(me, clock() - DAY) >= MAX_NOTES_PER_DAY) return error(429, "Не больше $MAX_NOTES_PER_DAY заметок в сутки")
+        val row = store.addNote(postId, me, clock(), text, source)
+        return json(noteJson(row, me, null, post), 201)
+    }
+
+    private fun deleteNote(me: Int, id: Long): Resp {
+        val n = store.note(id) ?: return error(404, "Нет такой заметки")
+        if (n.author != me && !isAdmin(me)) return error(403, "Удалить может только автор заметки")
+        store.deleteNote(id)
+        return empty()
+    }
+
+    /** PUT {helpful} — оценить, DELETE — снять оценку. Автор записи и автор заметки не оценивают. */
+    private fun rateNote(me: Int, id: Long, r: Req): Resp {
+        val before = store.note(id) ?: return error(404, "Нет такой заметки")
+        val post = notablePost(me, before.postId) ?: return error(404, "Нет такой записи")
+        if (before.author == me) return error(403, "Свою заметку не оценивают")
+        if (post.author == me) return error(403, "Заметки к своей записи не оценивают")
+        when (r.method) {
+            "PUT" -> {
+                val body = bodyJson(r) ?: return error(400, "Нужен JSON")
+                if (!body.has("helpful")) return error(400, "Нужно helpful: true или false")
+                store.rateNote(id, me, body.optBoolean("helpful"), clock())
+            }
+            "DELETE" -> store.unrateNote(id, me)
+            else -> return error(405, "Метод не поддерживается")
+        }
+        val after = store.note(id) ?: return error(404, "Нет такой заметки")
+        // Заметку начали показывать — сказать автору записи и автору заметки
+        if (!shown(before) && shown(after)) {
+            notify(post.author, post.author, mapOf("type" to "post_note", "postId" to post.id.toString(), "body" to after.text.take(120)))
+            notify(after.author, after.author, mapOf("type" to "note_shown", "postId" to post.id.toString(), "body" to after.text.take(120)))
+        }
+        return json(noteJson(after, me, store.noteRatings(me, listOf(id))[id], post))
+    }
+
+    // ── Статистика автора ───────────────────────────────────────────
+
+    /** Телефон отметил, какие чужие записи показал на экране: один человек — один просмотр. */
+    private fun recordViews(me: Int, r: Req): Resp {
+        val body = bodyJson(r) ?: return error(400, "Нужен JSON")
+        val ids = body.optJSONArray("ids")?.let { a -> (0 until a.length()).map { a.optLong(it) } }.orEmpty().filter { it > 0 }.distinct().take(MAX_VIEWS_BATCH)
+        val seen = ids.mapNotNull(store::post).filter { it.author != me && it.kind == "post" && canSeePost(me, it) }.map { it.id }
+        store.recordViews(me, seen, clock())
+        return empty()
+    }
+
+    /**
+     * Статистика за days дней (1…90): просмотры, «нравится», комментарии,
+     * новые подписчики; по дням и по часам (UTC — телефон сдвигает сам);
+     * лучшие записи. Считаются записи, вышедшие за период.
+     */
+    private fun authorStats(me: Int, r: Req): Resp {
+        val days = (r.query["days"]?.toIntOrNull() ?: 7).coerceIn(1, 90)
+        val now = clock()
+        val since = now - days * DAY
+        val posts = (store.posts(me, null, null, STATS_POSTS)).filter { it.created >= since && it.kind == "post" && it.community == 0 }
+        val ids = posts.map { it.id }
+        val views = store.viewCounts(ids)
+        val comments = store.commentCounts(ids)
+        val byDay = IntArray(days)
+        val byHour = IntArray(24)
+        store.viewTimes(me, since, STATS_VIEWS).forEach { at ->
+            val d = ((at - since) / DAY).toInt().coerceIn(0, days - 1)
+            byDay[d]++
+            byHour[((at / HOUR) % 24).toInt()]++
+        }
+        val followers = store.followers(me)
+        val newFollowers = followers.count { (store.follow(it, me)?.created ?: 0) >= since }
+        val top = posts.sortedByDescending { (views[it.id] ?: 0) + 5 * it.likes + 8 * (comments[it.id] ?: 0) }.take(5).map { p ->
+            val o = runCatching { JSONObject(p.body) }.getOrDefault(JSONObject())
+            JSONObject().put("id", p.id).put("text", o.optString("text").take(120)).put("createdAt", p.created)
+                .put("views", views[p.id] ?: 0).put("likes", p.likes).put("comments", comments[p.id] ?: 0)
+                .put("media", o.optJSONArray("media")?.length() ?: 0)
+        }
+        return json(
+            JSONObject().put("days", days).put("posts", posts.size)
+                .put("views", views.values.sum()).put("likes", posts.sumOf { it.likes }).put("comments", comments.values.sum())
+                .put("followers", followers.size).put("newFollowers", newFollowers)
+                .put("byDay", JSONArray(byDay.toList())).put("byHour", JSONArray(byHour.toList()))
+                .put("top", JSONArray(top)),
+        )
+    }
+
+    // ── Живой чат сообщества ────────────────────────────────────────
+
+    private val chatRate = ConcurrentHashMap<Int, ArrayDeque<Long>>()
+
+    private fun communityMessageJson(m: CommunityMessageRow): JSONObject {
+        val body = runCatching { JSONObject(m.body) }.getOrDefault(JSONObject())
+        val o = JSONObject().put("id", m.id).put("community", m.community).put("author", m.author)
+            .put("text", body.optString("text")).put("sentAt", m.created)
+        if (body.optLong("replyTo") > 0) o.put("replyTo", body.optLong("replyTo"))
+        authorInfo(m.author)?.let { o.put("authorInfo", it) }
+        return o
+    }
+
+    /** Кто из участников сейчас на связи. */
+    private fun onlineMembers(community: Int): List<Int> = hub.onlineUsers().filter { store.isMember(community, it) }
+
+    /** Событие всем участникам, кто на связи. */
+    private fun broadcastCommunity(community: Int, o: JSONObject) {
+        val text = o.toString()
+        onlineMembers(community).forEach { hub.send(it, text) }
+    }
+
+    /**
+     * Сообщения чата: читать и писать могут участники. ?after=N — новее N
+     * (догнать), ?before=N — старее (листать назад); иначе — последние.
+     * Заблокированные в обе стороны — не показываются.
+     */
+    private fun communityChat(me: Int, c: CommunityRow, r: Req): Resp {
+        if (!store.isMember(c.id, me)) return error(403, "Сначала вступите в группу")
+        val after = r.query["after"]?.toLongOrNull()
+        val before = r.query["before"]?.toLongOrNull()
+        val limit = (r.query["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 100)
+        val rows = store.communityMessages(c.id, after, before, limit).filter { !store.blockedEither(me, it.author) }
+        return json(
+            JSONObject().put("items", JSONArray(rows.map(::communityMessageJson)))
+                .put("online", onlineMembers(c.id).size),
+        )
+    }
+
+    /** Написать в чат: участник, до 1000 знаков, не чаще 20 сообщений в минуту. */
+    private fun sayInCommunity(me: Int, c: CommunityRow, r: Req): Resp {
+        if (!store.isMember(c.id, me)) return error(403, "Сначала вступите в группу")
+        val body = bodyJson(r) ?: return error(400, "Нужен JSON")
+        val text = body.optString("text").trim()
+        if (text.isEmpty() || text.length > MAX_CHAT_TEXT) return error(400, "Текст — от 1 до $MAX_CHAT_TEXT знаков")
+        val now = clock()
+        val recent = chatRate.computeIfAbsent(me) { ArrayDeque() }
+        synchronized(recent) {
+            while (recent.isNotEmpty() && now - recent.first() > 60_000) recent.removeFirst()
+            if (recent.size >= MAX_CHAT_PER_MINUTE) return error(429, "Слишком часто — подождите немного")
+            recent.addLast(now)
+        }
+        val clean = JSONObject().put("text", text)
+        body.optLong("replyTo").takeIf { it > 0 }?.let { clean.put("replyTo", it) }
+        val row = store.addCommunityMessage(c.id, me, now, clean.toString())
+        val out = communityMessageJson(row)
+        broadcastCommunity(c.id, JSONObject().put("type", "community_chat").put("community", c.id).put("message", out))
+        return json(out, 201)
+    }
+
+    // ── «Мгновения» ─────────────────────────────────────────────────
+
+    /** Мгновения мои и тех, на кого я подписан (и кого мне видно), за сутки — свежие первыми. */
+    private fun moments(me: Int): Resp {
+        val rows = store.moments(store.following(me) + me, clock() - MOMENT_TTL).filter { canSee(me, it.userId) }
+        return json(JSONObject().put("items", JSONArray(rows.map { momentJson(it) })))
+    }
+
+    private fun momentJson(m: MomentRow): JSONObject {
+        val body = runCatching { JSONObject(m.body) }.getOrDefault(JSONObject())
+        val o = JSONObject().put("user", m.userId).put("text", body.optString("text")).put("emoji", body.optString("emoji"))
+            .put("createdAt", m.created)
+        authorInfo(m.userId)?.let { o.put("authorInfo", it) }
+        return o
+    }
+
+    /** Поставить своё мгновение (заменяет прежнее): до 60 знаков и эмодзи. */
+    private fun setMoment(me: Int, r: Req): Resp {
+        val body = bodyJson(r) ?: return error(400, "Нужен JSON")
+        val text = body.optString("text").trim()
+        val emoji = body.optString("emoji").trim().take(MAX_MOMENT_EMOJI)
+        if (text.isEmpty() && emoji.isEmpty()) return error(400, "Пустое мгновение")
+        if (text.length > MAX_MOMENT) return error(400, "Не длиннее $MAX_MOMENT знаков")
+        val now = clock()
+        store.setMoment(me, JSONObject().put("text", text).put("emoji", emoji).toString(), now)
+        return json(momentJson(MomentRow(me, JSONObject().put("text", text).put("emoji", emoji).toString(), now)))
     }
 
     // ── «Продолжение следует» ───────────────────────────────────────

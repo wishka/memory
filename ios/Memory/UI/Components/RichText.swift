@@ -33,6 +33,9 @@ struct LinkActions {
     var onWitness: (Post, Bool) -> Void = { _, _ in }
     /// «Продолжение следует»: открыть серию по номеру.
     var onSeries: (Int64) -> Void = { _ in }
+    /// «Заметки читателей» к записи; canNote — есть ли они у этой записи (только на сервере).
+    var onNotes: (Post) -> Void = { _ in }
+    var canNote: (Post) -> Bool = { _ in false }
 }
 
 private struct LinkActionsKey: EnvironmentKey {

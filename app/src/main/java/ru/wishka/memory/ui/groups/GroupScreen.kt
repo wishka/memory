@@ -104,6 +104,7 @@ fun GroupScreen(vm: AppViewModel, state: UiState, group: Group, contentPadding: 
     // Товар открыли из сообщения — сразу на витрину
     LaunchedEffect(state.openProduct) { if (state.openProduct?.first == group.id) showShop = true }
 
+    state.liveRoom?.takeIf { it.communityId == group.id }?.let { room -> LiveRoomScreen(vm, state, group, room) }
     Box(Modifier.fillMaxSize()) {
         // Свой фон группы — под всей страницей
         group.backdrop?.let { BackdropView(it, Modifier.fillMaxSize()) }
@@ -147,6 +148,8 @@ fun GroupScreen(vm: AppViewModel, state: UiState, group: Group, contentPadding: 
                         Text(group.description, style = MaterialTheme.typography.bodyLarge, color = Palette.Ink)
                     }
                     if (!group.joined) AccentButton(t("Вступить"), accent, onClick = { vm.toggleGroup(group.id) })
+                    // Живой чат: общий разговор участников, в реальном времени
+                    else AccentButton("💬 " + t("Живой чат"), accent, Modifier.fillMaxWidth(), onClick = { vm.openRoom(group.id) })
                 }
             }
             if (!group.info.isEmpty) item { GroupInfoCard(group.info, accent, Modifier.padding(horizontal = 16.dp).fillMaxWidth()) }

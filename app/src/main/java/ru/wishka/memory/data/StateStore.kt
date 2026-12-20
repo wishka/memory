@@ -142,7 +142,16 @@ class StateStore(private val context: Context) {
             .put("drafts", JSONArray(s.drafts.map { draft(it) }))
             .put("feedSeenAt", s.feedSeenAt)
             .put("capsules", JSONArray(s.capsules.map { capsule(it) }))
+            .put("feedChoice", s.feedChoice)
+            .put("myMoment", s.myMoment?.let { JSONObject().put("text", it.text).put("emoji", it.emoji).put("createdAt", it.createdAt) } ?: JSONObject.NULL)
+            .put("customFeeds", JSONArray(s.customFeeds.map { f ->
+                JSONObject().put("id", f.id).put("name", f.name)
+                    .put("people", JSONArray(f.people.map { Directory.remote(it) }))
+                    .put("kinds", JSONArray(f.kinds.map { it.id }))
+                    .put("tags", JSONArray(f.tags.toList()))
+            }))
             .put("seriesKnown", JSONObject().also { o -> s.seriesKnown.forEach { (id, part) -> o.put(id.toString(), part) } })
+            .put("transcripts", JSONObject().also { o -> s.transcripts.forEach { (k, v) -> o.put(k, v) } })
             .put("witnessed", JSONArray(s.witnessed.map { w ->
                 JSONObject().put("postId", w.postId).put("author", Directory.remote(w.authorId)).put("checkIn", checkIn(w.checkIn)).put("at", w.at)
                     .put("goals", JSONObject(w.goals))
@@ -211,6 +220,17 @@ class StateStore(private val context: Context) {
             drafts = o.optJSONArray("drafts").objects().mapNotNull { runCatching { draft(it) }.getOrNull() },
             feedSeenAt = o.optLong("feedSeenAt"),
             capsules = o.optJSONArray("capsules").objects().mapNotNull { runCatching { capsule(it) }.getOrNull() },
+            feedChoice = o.optString("feedChoice").ifEmpty { FeedChoice.Friends.key },
+            myMoment = o.optJSONObject("myMoment")?.let { m -> Moment(me.id, m.optString("text"), m.optString("emoji"), m.optLong("createdAt")) },
+            customFeeds = o.optJSONArray("customFeeds").objects().map { f ->
+                CustomFeed(
+                    f.optLong("id"), f.optString("name"),
+                    people = f.optJSONArray("people").ints().map { Directory.local(it) }.toSet(),
+                    kinds = f.optJSONArray("kinds").strs().mapNotNull { PostFilter.of(it) }.toSet(),
+                    tags = f.optJSONArray("tags").strs().toSet(),
+                )
+            },
+            transcripts = o.optJSONObject("transcripts")?.let { k -> k.keys().asSequence().associateWith { k.optString(it) } }.orEmpty(),
             seriesKnown = o.optJSONObject("seriesKnown")?.let { k -> k.keys().asSequence().mapNotNull { key -> key.toLongOrNull()?.let { it to k.optInt(key) } }.toMap() }.orEmpty(),
             witnessed = o.optJSONArray("witnessed").objects().mapNotNull { w ->
                 val c = w.optJSONObject("checkIn") ?: return@mapNotNull null
@@ -523,6 +543,7 @@ class StateStore(private val context: Context) {
             .put("sticker", a.sticker)
             .put("animation", a.animation).put("frames", JSONArray(a.frames)).put("fps", a.fps)
             .put("tags", JSONArray(a.tags.map { JSONObject().put("user", it.userId).put("x", it.x.toDouble()).put("y", it.y.toDouble()) }))
+            .also { o -> if (a.caption.isNotEmpty()) o.put("caption", a.caption) }
 
         private fun attachment(o: JSONObject) = Attachment(
             o.getString("id"), MediaKind.valueOf(o.getString("kind")), o.getString("path"),
@@ -531,6 +552,7 @@ class StateStore(private val context: Context) {
             waveform = o.optJSONArray("waveform").ints(), sticker = o.optBoolean("sticker"),
             animation = o.optString("animation"), frames = o.optJSONArray("frames").strs(), fps = o.optInt("fps"),
             tags = o.optJSONArray("tags").objects().map { PhotoTag(it.optInt("user"), it.optDouble("x", 0.5).toFloat(), it.optDouble("y", 0.5).toFloat()) },
+            caption = o.optString("caption"),
         )
 
         private fun comment(c: Comment) = JSONObject()
@@ -555,6 +577,7 @@ class StateStore(private val context: Context) {
             .put("place", p.place?.let { JSONObject().put("lat", it.lat).put("lon", it.lon).put("title", it.title) } ?: JSONObject.NULL)
             .put("outboxKey", p.outboxKey).put("commentsOff", p.commentsOff).put("publishAt", p.publishAt)
             .put("series", p.series?.let { series(it) } ?: JSONObject.NULL)
+            .put("note", p.note?.let { JSONObject().put("id", it.id).put("text", it.text).put("source", it.source) } ?: JSONObject.NULL)
             .put("checkIn", p.checkIn?.let { checkIn(it) } ?: JSONObject.NULL)
             .put("poll", p.poll?.let { poll(it) } ?: JSONObject.NULL)
             .put("media", JSONArray(p.media.map { attachment(it) }))
@@ -586,6 +609,7 @@ class StateStore(private val context: Context) {
             commentsOff = o.optBoolean("commentsOff"),
             publishAt = o.optLong("publishAt"),
             series = o.optJSONObject("series")?.let { series(it) },
+            note = o.optJSONObject("note")?.let { n -> n.optString("text").takeIf { it.isNotBlank() }?.let { ReaderNote(n.optLong("id"), it, n.optString("source")) } },
         )
 
         private fun postRef(r: PostRef) = JSONObject()

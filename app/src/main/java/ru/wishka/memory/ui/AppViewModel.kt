@@ -143,6 +143,8 @@ enum class ProfileSection(private val ru: String) {
     Premium("Memory+"),
     /** Записи, где меня отметили на фото. */
     Tagged("Отметки"),
+    /** Статистика автора: просмотры, отклик, подписчики, лучшие записи. */
+    Stats("Статистика"),
     /** «Капсулы встречи»: запечатанные до встречи послания — мне и от меня. */
     Capsules("Капсулы встречи"),
     /** «Созвездие»: мои люди — звёзды, яркость по общим моментам. */
@@ -384,6 +386,30 @@ data class UiState(
     val drafts: List<PostDraft> = emptyList(),
     /** Меняется, когда выходит отложенная запись — чтобы ленты перерисовались. */
     val scheduleTick: Int = 0,
+    /** Расшифровки голосовых и видео: ключ вложения → текст (хранится на телефоне). */
+    val transcripts: Map<String, String> = emptyMap(),
+    /** Идущие и неудачные расшифровки — только пока приложение открыто. */
+    val transcribing: Map<String, TranscriptState> = emptyMap(),
+    /** Открытые «Заметки читателей» к записи; null — закрыты. */
+    val notesSheet: NotesSheet? = null,
+    /** Статистика автора (загружена для statsDays); null — ещё нет. */
+    val authorStats: AuthorStats? = null,
+    val statsDays: Int = 7,
+    val statsLoading: Boolean = false,
+    /** Открытый живой чат группы; null — закрыт. */
+    val liveRoom: LiveRoom? = null,
+    /** «Мгновения» друзей (с сервера; без сервера — демо). */
+    val moments: List<Moment> = Moments.demo(System.currentTimeMillis()),
+    /** Моё мгновение (хранится на телефоне; на сервере — тоже). */
+    val myMoment: Moment? = null,
+    /** Какая лента открыта: «friends», «foryou» или «custom:<номер>» (хранится). */
+    val feedChoice: String = FeedChoice.Friends.key,
+    /** Свои ленты — по правилам (хранятся). */
+    val customFeeds: List<CustomFeed> = emptyList(),
+    /** «Почему я это вижу» — открыто у этой записи. */
+    val whyPostId: Long? = null,
+    /** Редактор своей ленты: 0 — новая, номер — правка; null — закрыт. */
+    val feedEditorId: Long? = null,
     /** «Капсулы встречи»: отправленные и полученные. */
     val capsules: List<Capsule> = emptyList(),
     /** Серии, которых жду: номер серии → до какой части уже сказали. */
@@ -547,6 +573,13 @@ data class UiState(
      */
     val feed: List<Post> get() = posts.filter { it.author.id !in blocked && canSee(it.author) && !it.scheduled() }
 
+    /** Живые мгновения друзей — над чатами, свежие первыми. */
+    val momentsShown: List<Moment> get() =
+        Moments.active(moments.filter { it.userId != me.id && it.userId !in blocked }, System.currentTimeMillis())
+
+    /** Моё — пока не прошли сутки. */
+    val myMomentShown: Moment? get() = myMoment?.takeIf { System.currentTimeMillis() - it.createdAt < Moments.TTL_MS }
+
     /** Мои серии — для «Продолжение следует…». */
     val mySeries: List<SeriesRef> get() = Series.mine(posts, me.id)
 
@@ -645,6 +678,7 @@ class AppViewModel(
     // ==================== НАВИГАЦИЯ ====================
 
     fun selectTab(tab: Tab) {
+        flushViews()
         if (serverMode && demoReplies) when (tab) {
             Tab.Prism -> viewModelScope.launch { runCatching { syncPrisms() } }
             Tab.Groups -> viewModelScope.launch { runCatching { syncCommunities() } }
@@ -678,9 +712,11 @@ class AppViewModel(
                 settingsPage = null, openChatId = null, openGroupId = null, groupSettingsOpen = false,
             )
         }
+        if (section == ProfileSection.Stats) loadStats()
     }
 
     fun closeProfileSection() {
+        flushViews()
         _state.update { it.copy(profileSection = null) }
     }
 
@@ -1204,6 +1240,378 @@ class AppViewModel(
     }
 
     // ==================== ЧЕРНОВИКИ И ОТЛОЖЕННЫЕ ====================
+
+    // ==================== РАСШИФРОВКА ГОЛОСОВЫХ И ВИДЕО ====================
+
+    private var speech: SpeechEngine? = null
+
+    /** Распознавание речи на телефоне — из MainActivity (в тестах — подмена). */
+    fun attachSpeech(engine: SpeechEngine) {
+        speech = engine
+    }
+
+    /** Есть ли на этом телефоне расшифровка вообще. */
+    val canTranscribe: Boolean get() = speech?.available == true
+
+    /** Язык речи для распознавания — язык приложения: «ru-RU». */
+    private fun speechLanguage(): String = ru.wishka.memory.i18n.L10n.locale.toLanguageTag().let { if (it.contains('-')) it else "$it-RU" }
+
+    /** Что показать под вложением: готовый текст, ход расшифровки или ошибку. */
+    fun transcriptOf(a: Attachment): TranscriptState? {
+        val key = Transcripts.key(a)
+        val s = _state.value
+        return s.transcripts[key]?.let { TranscriptState.Done(it) } ?: s.transcribing[key]
+    }
+
+    /** Расшифровать голосовое или видео на телефоне; готовое — запоминается. */
+    fun transcribe(a: Attachment) {
+        val key = Transcripts.key(a)
+        val s = _state.value
+        if (!Transcripts.eligible(a) || key in s.transcripts || s.transcribing[key] is TranscriptState.Working) return
+        fun put(st: TranscriptState?) = _state.update { it.copy(transcribing = if (st == null) it.transcribing - key else it.transcribing + (key to st)) }
+        val engine = speech
+        when {
+            engine == null || !engine.available -> { put(TranscriptState.Failed(t("На этом телефоне расшифровка недоступна — нужен Android 13 и распознавание речи на устройстве"))); return }
+            Transcripts.tooLong(a) -> { put(TranscriptState.Failed(t("Длиннее 10 минут — такое не расшифровываем"))); return }
+            net.isRemote(a.path) -> { put(TranscriptState.Failed(t("Файл ещё не скачан — откройте его и попробуйте снова"))); return }
+        }
+        put(TranscriptState.Working())
+        viewModelScope.launch {
+            var last = 0f
+            runCatching {
+                engine!!.transcribe(a.path, speechLanguage()) { p ->
+                    // Прогресс — не чаще, чем на 5 %
+                    if (p - last >= 0.05f || p >= 1f) { last = p; _state.update { it.copy(transcribing = it.transcribing + (key to TranscriptState.Working(p))) } }
+                }
+            }.onSuccess { text ->
+                _state.update { it.copy(transcripts = it.transcripts + (key to text), transcribing = it.transcribing - key) }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) { put(null); throw e }
+                put(TranscriptState.Failed((e as? TranscriptError)?.reason ?: t("Не получилось расшифровать")))
+            }
+        }
+    }
+
+    /** Ещё раз после ошибки. */
+    fun retryTranscript(a: Attachment) {
+        val key = Transcripts.key(a)
+        _state.update { it.copy(transcribing = it.transcribing - key) }
+        transcribe(a)
+    }
+
+    // ==================== ЗАМЕТКИ ЧИТАТЕЛЕЙ ====================
+
+    /** Заметки бывают только у записей на сервере (не в демо). */
+    fun canNote(post: Post): Boolean = isServerPost(post.id) && post.publishAt == 0L && post.artSeed == null
+
+    fun openNotes(postId: Long) {
+        _state.update { it.copy(notesSheet = NotesSheet(postId)) }
+        if (!isServerPost(postId)) {
+            _state.update { it.copy(notesSheet = it.notesSheet?.copy(loading = false, error = t("Заметки читателей работают с сервером"))) }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { net.api.notes(postId) }
+                .onSuccess { (items, canWrite) ->
+                    _state.update { s -> if (s.notesSheet?.postId != postId) s else s.copy(notesSheet = NotesSheet(postId, ReaderNotes.sorted(items), canWrite, loading = false)) }
+                }
+                .onFailure { e -> _state.update { s -> s.copy(notesSheet = s.notesSheet?.takeIf { it.postId == postId }?.copy(loading = false, error = ReaderNotes.errorText(e))) } }
+        }
+    }
+
+    fun closeNotes() = _state.update { it.copy(notesSheet = null) }
+
+    /** Написать заметку: текст 10…500 знаков, источник — ссылка (можно без). Ответ — ошибка словами или null. */
+    fun writeNote(text: String, source: String, done: (String?) -> Unit) {
+        val sheet = _state.value.notesSheet ?: return
+        ReaderNotes.problem(text, source)?.let { done(it); return }
+        viewModelScope.launch {
+            runCatching { net.api.addNote(sheet.postId, text.trim(), source.trim(), UUID.randomUUID().toString()) }
+                .onSuccess { n ->
+                    _state.update { s -> s.copy(notesSheet = s.notesSheet?.takeIf { it.postId == sheet.postId }?.let { it.copy(items = ReaderNotes.sorted(it.items + n), canWrite = false) }) }
+                    done(null)
+                }
+                .onFailure { done(ReaderNotes.errorText(it)) }
+        }
+    }
+
+    /** Оценить заметку: true — полезно, false — нет; то же ещё раз — снять оценку. */
+    fun rateNote(noteId: Long, helpful: Boolean) {
+        val sheet = _state.value.notesSheet ?: return
+        val before = sheet.items.firstOrNull { it.id == noteId } ?: return
+        if (!before.canRate) return
+        val next = if (before.rating == helpful) null else helpful
+        fun put(n: NoteItem) = _state.update { s ->
+            s.copy(notesSheet = s.notesSheet?.takeIf { it.postId == sheet.postId }?.let { st -> st.copy(items = st.items.map { if (it.id == noteId) n else it }) })
+        }
+        put(ReaderNotes.rated(before, next))
+        viewModelScope.launch {
+            runCatching { net.api.rateNote(noteId, next) }
+                .onSuccess { n ->
+                    put(n)
+                    // Заметку начали (или перестали) показывать — обновить запись в ленте
+                    if (n.shown != before.shown) refreshNoteOf(sheet.postId)
+                }
+                .onFailure { e ->
+                    put(before)
+                    _state.update { it.copy(notice = ReaderNotes.errorText(e)) }
+                }
+        }
+    }
+
+    fun deleteNote(noteId: Long) {
+        val sheet = _state.value.notesSheet ?: return
+        viewModelScope.launch {
+            runCatching { net.api.deleteNote(noteId) }
+                .onSuccess {
+                    _state.update { s -> s.copy(notesSheet = s.notesSheet?.takeIf { it.postId == sheet.postId }?.let { st -> st.copy(items = st.items.filter { it.id != noteId }, canWrite = true) }) }
+                    refreshNoteOf(sheet.postId)
+                }
+                .onFailure { e -> _state.update { it.copy(notice = ReaderNotes.errorText(e)) } }
+        }
+    }
+
+    /** Заметка под записью — как сейчас на сервере. */
+    private fun refreshNoteOf(postId: Long) {
+        viewModelScope.launch {
+            runCatching { net.api.post(postId) }.onSuccess { fresh -> updatePost(postId) { it.copy(note = fresh.note) } }
+        }
+    }
+
+    // ==================== СТАТИСТИКА АВТОРА ====================
+
+    /** Чужие записи, которые показались на экране — уйдут на сервер пачкой. */
+    private val seenPosts = LinkedHashSet<Long>()
+    private var viewsFlushAt = 0L
+
+    /** Запись показалась в ленте: просмотр (свои и ещё не отправленные не считаются). */
+    fun sawPost(postId: Long) {
+        val s = _state.value
+        if (!serverMode || !isServerPost(postId)) return
+        val p = s.findPost(postId) ?: return
+        if (p.author.id == s.me.id) return
+        seenPosts += postId
+        val now = clock()
+        if (seenPosts.size >= 50 || now - viewsFlushAt > 60_000) flushViews(now)
+    }
+
+    /** Отправить накопленные просмотры (раз в минуту или по 50). */
+    private fun flushViews(now: Long = clock()) {
+        if (seenPosts.isEmpty()) return
+        val ids = seenPosts.toList()
+        seenPosts.clear()
+        viewsFlushAt = now
+        runCatching { net.queueCall("POST", "/v1/views", org.json.JSONObject().put("ids", org.json.JSONArray(ids)), coalesce = null) }
+        kickNet()
+    }
+
+    /** Загрузить статистику за days дней: с сервера — точную, без него — примерную. */
+    fun loadStats(days: Int = _state.value.statsDays) {
+        if (!serverMode || !demoReplies) {
+            _state.update { it.copy(statsDays = days, statsLoading = false, authorStats = AuthorStatsMath.estimate(it.posts, it.me.id, it.me.followers, days, clock())) }
+            return
+        }
+        _state.update { it.copy(statsDays = days, statsLoading = true, authorStats = it.authorStats?.takeIf { st -> st.days == days }) }
+        val offset = java.util.TimeZone.getDefault().getOffset(clock()) / 3_600_000
+        viewModelScope.launch {
+            runCatching { net.api.stats(days, offset) }
+                .onSuccess { st -> _state.update { if (it.statsDays == days) it.copy(authorStats = st, statsLoading = false) else it } }
+                .onFailure { _state.update { it.copy(statsLoading = false, notice = t("Не получилось загрузить статистику")) } }
+        }
+    }
+
+    // ==================== ЖИВОЙ ЧАТ ГРУППЫ ====================
+
+    private var roomJob: Job? = null
+    private var roomSeq = -1L
+
+    /** Открыть живой чат группы: последние сообщения; пока открыт — догоняем раз в 10 секунд (если события не дошли). */
+    fun openRoom(groupId: Int) {
+        val g = _state.value.groups.firstOrNull { it.id == groupId } ?: return
+        if (!g.joined) {
+            _state.update { it.copy(notice = t("Сначала вступите в группу")) }
+            return
+        }
+        _state.update { it.copy(liveRoom = LiveRoom(groupId, loading = isServerGroup(groupId))) }
+        roomJob?.cancel()
+        if (!isServerGroup(groupId) || !demoReplies) return
+        roomJob = viewModelScope.launch {
+            while (true) {
+                val room = _state.value.liveRoom?.takeIf { it.communityId == groupId } ?: break
+                runCatching { net.api.communityChat(groupId, LiveChat.lastId(room)) }
+                    .onSuccess { (list, online) ->
+                        _state.update { s ->
+                            val r = s.liveRoom?.takeIf { it.communityId == groupId } ?: return@update s
+                            s.copy(liveRoom = LiveChat.merge(r, list.filter { it.authorId !in s.blocked }, s.me.id).copy(online = online, loading = false, error = null))
+                        }
+                    }
+                    .onFailure { e ->
+                        _state.update { s -> s.copy(liveRoom = s.liveRoom?.takeIf { it.communityId == groupId }?.copy(loading = false, error = if (e is NetError) t("Нет связи") else e.message)) }
+                    }
+                delay(10_000)
+            }
+        }
+    }
+
+    fun closeRoom() {
+        roomJob?.cancel()
+        roomJob = null
+        _state.update { it.copy(liveRoom = null) }
+    }
+
+    /** Написать в живой чат: сразу на экране, на сервер — через очередь. */
+    fun sayInRoom(text: String, replyTo: Long = 0): String? {
+        val room = _state.value.liveRoom ?: return null
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        if (clean.length > LiveChat.MAX_TEXT) return tf("Не длиннее %s знаков", LiveChat.MAX_TEXT)
+        val me = _state.value.me.id
+        val server = isServerGroup(room.communityId)
+        val m = RoomMessage(roomSeq--, room.communityId, me, clean, clock(), replyTo, pending = server)
+        _state.update { s -> s.copy(liveRoom = s.liveRoom?.let { r -> r.copy(messages = (r.messages + m).takeLast(LiveChat.KEEP)) }) }
+        if (server) {
+            val body = org.json.JSONObject().put("text", clean)
+            if (replyTo > 0) body.put("replyTo", replyTo)
+            runCatching { net.queueCall("POST", "/v1/communities/${room.communityId}/chat", body, coalesce = "room:${m.id}") }
+            kickNet()
+        } else if (demoReplies) demoRoomReply(room.communityId)
+        return null
+    }
+
+    /** Удалить своё (или любое — в своей группе). */
+    fun deleteRoomMessage(id: Long) {
+        val s = _state.value
+        val room = s.liveRoom ?: return
+        val m = room.messages.firstOrNull { it.id == id } ?: return
+        val g = s.groups.firstOrNull { it.id == room.communityId }
+        if (m.authorId != s.me.id && g?.mine != true) return
+        _state.update { st -> st.copy(liveRoom = st.liveRoom?.let { r -> r.copy(messages = r.messages.filterNot { it.id == id }) }) }
+        if (!m.pending && isServerGroup(room.communityId)) {
+            runCatching { net.queueCall("DELETE", "/v1/communities/${room.communityId}/chat/$id", null, coalesce = "room-del:$id") }
+            kickNet()
+        }
+    }
+
+    /** Событие живого канала: новое сообщение в открытом чате или удалённое. */
+    private fun onRoomEvent(ev: RtEvent.CommunityChat) {
+        _state.update { s ->
+            val r = s.liveRoom?.takeIf { it.communityId == ev.communityId } ?: return@update s
+            when {
+                ev.deleted > 0 -> s.copy(liveRoom = r.copy(messages = r.messages.filterNot { it.id == ev.deleted }))
+                ev.message != null -> {
+                    val m = net.api.roomMessage(ev.message)
+                    if (m.authorId in s.blocked) s else s.copy(liveRoom = LiveChat.merge(r, listOf(m), s.me.id))
+                }
+                else -> s
+            }
+        }
+    }
+
+    /** Демо: кто-нибудь из участников отвечает через пару секунд. */
+    private fun demoRoomReply(groupId: Int) {
+        val who = _state.value.friends.randomOrNull() ?: return
+        viewModelScope.launch {
+            delay(1_500L + (0..2_000).random())
+            _state.update { s ->
+                val r = s.liveRoom?.takeIf { it.communityId == groupId } ?: return@update s
+                val m = RoomMessage(roomSeq--, groupId, who.id, LiveChat.demoReplies.random(), clock())
+                s.copy(liveRoom = r.copy(messages = (r.messages + m).takeLast(LiveChat.KEEP), online = maxOf(r.online, 2)))
+            }
+        }
+    }
+
+    // ==================== «МГНОВЕНИЯ» ====================
+
+    /** Поставить своё мгновение на сутки (заменяет прежнее). Ответ — ошибка или null. */
+    fun setMoment(text: String, emoji: String = ""): String? {
+        val clean = text.trim()
+        val e = emoji.trim().take(Moments.MAX_EMOJI)
+        if (clean.isEmpty() && e.isEmpty()) return t("Напишите пару слов")
+        if (clean.length > Moments.MAX_TEXT) return tf("Не длиннее %s знаков", Moments.MAX_TEXT)
+        val m = Moment(_state.value.me.id, clean, e, clock())
+        _state.update { it.copy(myMoment = m, notice = t("Мгновение видно друзьям сутки")) }
+        if (serverMode) {
+            runCatching { net.queueCall("PUT", "/v1/me/moment", org.json.JSONObject().put("text", clean).put("emoji", e), coalesce = "moment") }
+            kickNet()
+        }
+        return null
+    }
+
+    fun clearMoment() {
+        _state.update { it.copy(myMoment = null) }
+        if (serverMode) {
+            runCatching { net.queueCall("DELETE", "/v1/me/moment", null, coalesce = "moment") }
+            kickNet()
+        }
+    }
+
+    /** Ответить на мгновение друга — в личную переписку, с цитатой. */
+    fun replyToMoment(m: Moment, text: String): String? {
+        if (text.isBlank()) return t("Напишите ответ")
+        val chatId = chatWith(m.userId) ?: return t("Не получилось открыть переписку")
+        send(chatId, Moments.reply(m, text))
+        _state.update { it.copy(notice = t("Ответ ушёл в переписку")) }
+        return null
+    }
+
+    /** Мгновения с сервера: мои и друзей. */
+    suspend fun syncMoments() {
+        val all = net.api.moments()
+        val me = _state.value.me.id
+        _state.update { s ->
+            s.copy(
+                moments = all.filter { it.userId != me },
+                // Своё с сервера — если на телефоне его нет или там старее
+                myMoment = all.firstOrNull { it.userId == me }?.takeIf { (s.myMoment?.createdAt ?: 0) <= it.createdAt } ?: s.myMoment,
+            )
+        }
+    }
+
+    // ==================== ВЫБОР ЛЕНТЫ ====================
+
+    /** Открыть ленту: «Друзья», «Для вас» или свою. Своей такой нет — «Друзья». */
+    fun chooseFeed(choice: FeedChoice) {
+        val ok = choice !is FeedChoice.Custom || _state.value.customFeeds.any { it.id == choice.id }
+        _state.update { it.copy(feedChoice = if (ok) choice.key else FeedChoice.Friends.key) }
+    }
+
+    /** Редактор своей ленты: 0 — новая. */
+    fun openFeedEditor(id: Long = 0) = _state.update { it.copy(feedEditorId = id) }
+
+    fun closeFeedEditor() = _state.update { it.copy(feedEditorId = null) }
+
+    /**
+     * Сохранить свою ленту (id 0 — новая) и открыть её. Ответ — ошибка или
+     * null. Без названия и без единого правила не сохраняется.
+     */
+    fun saveCustomFeed(feed: CustomFeed): String? {
+        val name = feed.name.trim().take(FeedRank.MAX_NAME)
+        if (name.isEmpty()) return t("Назовите ленту")
+        if (feed.people.isEmpty() && feed.kinds.isEmpty() && feed.tags.isEmpty()) return t("Выберите хотя бы одно правило: людей, тип записей или тег")
+        val s = _state.value
+        if (feed.id == 0L && s.customFeeds.size >= FeedRank.MAX_FEEDS) return tf("Своих лент — не больше %s", FeedRank.MAX_FEEDS)
+        val saved = feed.copy(id = if (feed.id == 0L) nextId++ else feed.id, name = name)
+        _state.update { st ->
+            val list = if (st.customFeeds.any { it.id == saved.id }) st.customFeeds.map { if (it.id == saved.id) saved else it } else st.customFeeds + saved
+            st.copy(customFeeds = list, feedChoice = FeedChoice.Custom(saved.id).key, feedEditorId = null)
+        }
+        return null
+    }
+
+    fun deleteCustomFeed(id: Long) {
+        _state.update { st ->
+            st.copy(
+                customFeeds = st.customFeeds.filterNot { it.id == id },
+                feedChoice = if (st.feedChoice == FeedChoice.Custom(id).key) FeedChoice.Friends.key else st.feedChoice,
+                feedEditorId = null,
+            )
+        }
+    }
+
+    /** «Почему я это вижу» у записи. */
+    fun showWhy(postId: Long) = _state.update { it.copy(whyPostId = postId) }
+
+    fun closeWhy() = _state.update { it.copy(whyPostId = null) }
 
     /** «Лента с концом»: дочитали до отметки — запомнить (отметка этого запуска остаётся). */
     fun markFeedSeen() {
@@ -2542,9 +2950,11 @@ class AppViewModel(
             is RtEvent.Call -> event
             is RtEvent.Live -> event
             is RtEvent.LiveComment -> event
+            is RtEvent.CommunityChat -> return onRoomEvent(event)
             is RtEvent.MessageDeleted, is RtEvent.ChatCleared -> return
         }
         when (ev) {
+            is RtEvent.CommunityChat -> Unit
             is RtEvent.Call -> onCallEvent(ev)
             is RtEvent.Live, is RtEvent.LiveComment -> onLiveEvent(ev)
             is RtEvent.MessageDeleted, is RtEvent.ChatCleared -> Unit
@@ -2866,6 +3276,7 @@ class AppViewModel(
             runCatching { syncPersonal() }
             runCatching { syncFollows() }
             runCatching { syncCapsules() }
+            runCatching { syncMoments() }
             runCatching { syncStories() }
             // «Актуальное»: сначала с сервера, потом — изменения, сделанные без входа
             if (runCatching { syncMyHighlights() }.isSuccess) pushHighlights()
@@ -3155,7 +3566,8 @@ class AppViewModel(
         net = n
         // Свой номер на сервере — до того, как читать кэш: записи с ним — мои
         Directory.selfId = n.session.userId
-        _state.update { it.copy(serverMode = n.demo == null) }
+        // С сервером — мгновения его, не демо
+        _state.update { it.copy(serverMode = n.demo == null, moments = if (n.demo == null) emptyList() else it.moments) }
         feedPager = n.feedPager()
         feedPager.restore()
         explorePager = n.explorePager()
@@ -3406,6 +3818,7 @@ class AppViewModel(
         if (serverMode) {
             runCatching { syncScheduled() }
             runCatching { syncCapsules() }
+            runCatching { syncMoments() }
             runCatching { syncStories() }
             runCatching { syncLives() }
             refreshExplore()
@@ -4909,8 +5322,9 @@ class AppViewModel(
     }
 
     /**
-     * Сохранить правку: новый текст и оставшиеся вложения (убрать можно,
-     * добавить — новой записью). Пустая запись без вложений, чек-ина и
+     * Сохранить правку: новый текст и оставшиеся вложения — в новом порядке
+     * (первое — обложка) и с подписями к фото. Убрать и переставить можно,
+     * добавить — новой записью. Пустая запись без вложений, чек-ина и
      * опроса не сохраняется. Ответ — текст ошибки или null.
      * Вложения, которые убрали, возвращаются — их файлы удаляет экран.
      */
@@ -4919,9 +5333,9 @@ class AppViewModel(
         val post = s0.findPost(postId) ?: return t("Запись не найдена")
         if (post.author.id != s0.me.id) return t("Править можно только свои записи")
         val clean = text.trim().take(2000)
-        val kept = post.media.filter { a -> media.any { it.id == a.id } }
+        val kept = PostEdit.kept(post.media, media)
         if (clean.isEmpty() && kept.isEmpty() && post.checkIn == null && post.poll == null) return t("Запись не может быть пустой")
-        if (clean == post.text && kept.size == post.media.size) {
+        if (clean == post.text && kept == post.media) {
             cancelEdit()
             return null
         }
@@ -4933,6 +5347,7 @@ class AppViewModel(
             runCatching { net.updateQueuedPost(post.outboxKey, edited) }
         } else if (isServerPost(postId)) {
             val body = org.json.JSONObject().put("text", clean).put("keep", org.json.JSONArray(kept.map { it.id }))
+                .put("captions", org.json.JSONObject().also { c -> kept.forEach { c.put(it.id, it.caption) } })
             runCatching { net.queueCall("PATCH", "/v1/posts/$postId", body, coalesce = "edit:$postId") }
             kickNet()
         }
@@ -5008,6 +5423,7 @@ class AppViewModel(
     }
 
     fun closeGroup() {
+        closeRoom()
         _state.update { it.copy(openGroupId = null, groupSettingsOpen = false, openProduct = null) }
     }
 
@@ -6321,6 +6737,10 @@ class AppViewModel(
             feedSeenAt = it.feedSeenAt,
             capsules = it.capsules,
             seriesKnown = it.seriesKnown,
+            transcripts = it.transcripts,
+            feedChoice = it.feedChoice,
+            customFeeds = it.customFeeds,
+            myMoment = it.myMoment,
         )
     }
 
@@ -6383,6 +6803,10 @@ class AppViewModel(
                 feedSeenAt = snapshot.feedSeenAt,
                 capsules = snapshot.capsules,
                 seriesKnown = snapshot.seriesKnown,
+                transcripts = snapshot.transcripts,
+                feedChoice = snapshot.feedChoice,
+                customFeeds = snapshot.customFeeds,
+                myMoment = snapshot.myMoment,
                 feedMark = snapshot.feedSeenAt,
                 feedShowSeen = false,
             ).withMe(s.me)
@@ -6498,6 +6922,10 @@ data class Snapshot(
     val feedSeenAt: Long = 0,
     val capsules: List<Capsule> = emptyList(),
     val seriesKnown: Map<Long, Int> = emptyMap(),
+    val transcripts: Map<String, String> = emptyMap(),
+    val feedChoice: String = FeedChoice.Friends.key,
+    val customFeeds: List<CustomFeed> = emptyList(),
+    val myMoment: Moment? = null,
 )
 
 /** Переключить «нравится» у комментария с номером commentId. */

@@ -211,7 +211,7 @@ CREATE TABLE IF NOT EXISTS highlights (
     body  TEXT NOT NULL
 );
 
--- Двухфакторный вход: секрет TOTP, включён ли, последний шаг, хеши резервных кодов (JSON; Core.TwoFactor)
+-- Двухфакторный вход: секрет TOTP, включён ли, последний шаг, хеши резервных кодов (JSON, Core.TwoFactor)
 ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor TEXT NOT NULL DEFAULT '';
 
 -- «Продолжение следует»: кто ждёт новых частей серии (series — номер первой части)
@@ -232,3 +232,49 @@ CREATE TABLE IF NOT EXISTS capsules (
 );
 CREATE INDEX IF NOT EXISTS capsules_author ON capsules (author);
 CREATE INDEX IF NOT EXISTS capsules_recipient ON capsules (recipient);
+
+-- «Мгновения»: короткая мысль на сутки над чатами — одна на человека
+CREATE TABLE IF NOT EXISTS moments (
+    user_id INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    body    TEXT    NOT NULL,
+    created BIGINT  NOT NULL
+);
+
+-- Живой чат сообщества: общий на всех участников
+CREATE TABLE IF NOT EXISTS community_chat (
+    id        BIGSERIAL PRIMARY KEY,
+    community INTEGER NOT NULL REFERENCES communities (id) ON DELETE CASCADE,
+    author    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    created   BIGINT  NOT NULL,
+    body      TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS community_chat_room ON community_chat (community, id);
+
+-- Просмотры записей — для статистики автора: один человек — один просмотр
+CREATE TABLE IF NOT EXISTS post_views (
+    post_id BIGINT  NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
+    viewer  INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    at      BIGINT  NOT NULL,
+    PRIMARY KEY (post_id, viewer)
+);
+CREATE INDEX IF NOT EXISTS post_views_at ON post_views (at);
+
+-- Заметки читателей к записям: контекст и поправки, показываются по оценкам
+CREATE TABLE IF NOT EXISTS post_notes (
+    id      BIGSERIAL PRIMARY KEY,
+    post_id BIGINT  NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
+    author  INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    created BIGINT  NOT NULL,
+    text    TEXT    NOT NULL,
+    source  TEXT    NOT NULL DEFAULT '',
+    UNIQUE (post_id, author)
+);
+CREATE INDEX IF NOT EXISTS post_notes_author ON post_notes (author, created);
+
+CREATE TABLE IF NOT EXISTS note_ratings (
+    note_id BIGINT  NOT NULL REFERENCES post_notes (id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    helpful BOOLEAN NOT NULL,
+    at      BIGINT  NOT NULL,
+    PRIMARY KEY (note_id, user_id)
+);

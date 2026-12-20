@@ -36,3 +36,8 @@ tasks.test {
     listOf("TEST_DATABASE_URL", "TEST_DB_USER", "TEST_DB_PASSWORD").forEach { k -> System.getenv(k)?.let { environment(k, it) } }
     testLogging { events("failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
+
+// Веб-версия (server/web) — в ресурсы сервера: страница «/» и файлы «/web/…»
+tasks.processResources {
+    from("web") { into("web") }
+}

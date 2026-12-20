@@ -220,6 +220,8 @@ fun AppRoot(vm: AppViewModel = viewModel(), authVm: AuthViewModel = viewModel())
         if (account != null) {
             // Ключ сквозного шифрования — в зашифрованном хранилище телефона
             vm.attachKeys(ru.wishka.memory.data.auth.SecurePrefs(context.applicationContext))
+            // Расшифровка голосовых и видео — на самом телефоне
+            vm.attachSpeech(ru.wishka.memory.data.SpeechToText(context.applicationContext))
             vm.setAccount(account.username, account.displayName, account.info)
             val me = vm.state.value.me
             val saved = withContext(Dispatchers.IO) { store.load(account.username, me) }
@@ -529,10 +531,20 @@ private fun MainScreen(vm: AppViewModel, onSaveProfile: (String, ProfileInfo) ->
             onUntagMe = { post -> vm.untagMe(post.id) },
             onWitness = { post, yes -> vm.witness(post.id, yes) },
             onSeries = vm::openSeries,
+            onNotes = { post -> vm.openNotes(post.id) },
+            canNote = vm::canNote,
         )
     }
     val sync = ru.wishka.memory.ui.components.SyncInfo(state.netStatus) { owner -> state.uploadProgress(owner) }
-    CompositionLocalProvider(LocalLinkActions provides links, ru.wishka.memory.ui.components.LocalSync provides sync) {
+    // Расшифровки голосовых и видео: пузыри и просмотр видео берут отсюда
+    val transcripts = ru.wishka.memory.ui.components.TranscriptActions(
+        state.transcripts, state.transcribing, vm.canTranscribe, vm::transcribe, vm::retryTranscript,
+    )
+    CompositionLocalProvider(
+        LocalLinkActions provides links,
+        ru.wishka.memory.ui.components.LocalSync provides sync,
+        ru.wishka.memory.ui.components.LocalTranscripts provides transcripts,
+    ) {
     Box(modifier = Modifier.fillMaxSize()) {
         CosmicBackground()
 
@@ -651,6 +663,7 @@ private fun MainScreen(vm: AppViewModel, onSaveProfile: (String, ProfileInfo) ->
         state.echo?.let { EchoDialog(vm, state, it) }
         // «Продолжение следует»: части серии
         state.openSeriesId?.let { id -> ru.wishka.memory.ui.moments.SeriesSheet(vm, state, id) }
+        state.notesSheet?.let { sheet -> ru.wishka.memory.ui.feed.NotesDialog(vm, state, sheet) }
         state.openedInvite?.let { InviteDialog(vm, it) }
         state.viewing?.let { MediaViewer(it, onClose = vm::closeMedia, onPerson = { id -> vm.closeMedia(); vm.openPerson(id) }) }
         state.reporting?.let { target ->

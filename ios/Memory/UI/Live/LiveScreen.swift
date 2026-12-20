@@ -181,7 +181,7 @@ struct LiveScreen: View {
             VStack(spacing: 0) {
                 topBar(person: person, mine: mine)
                 Spacer()
-                LiveChat(live: live)
+                LiveStreamChat(live: live)
                     .frame(height: 240)
                     .padding(.horizontal, 12)
                 inputRow(mine: mine)
@@ -286,7 +286,7 @@ struct LiveScreen: View {
 }
 
 /// Чат эфира: новые снизу.
-private struct LiveChat: View {
+private struct LiveStreamChat: View {
     let live: LiveStream
 
     var body: some View {

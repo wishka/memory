@@ -118,6 +118,7 @@ class MemoryStore : Store {
     override fun deleteCommunity(id: Int) = synchronized(lock) {
         communityRows.remove(id)
         communityMembers.keys.removeAll { it.first == id }
+        communityChat.values.removeAll { it.community == id }
         posts.values.filter { it.community == id }.map { it.id }.forEach(::deletePost)
     }
 
@@ -276,6 +277,8 @@ class MemoryStore : Store {
 
     override fun deletePost(id: Long) = synchronized(lock) {
         posts.remove(id)
+        postViews.keys.removeAll { it.first == id }
+        noteRows.values.filter { it.postId == id }.map { it.id }.forEach { nid -> noteRows.remove(nid); noteVotes.keys.removeAll { it.first == nid } }
         seriesFollows.removeAll { it.first == id }
         likes.removeAll { it.first == id }
         val gone = commentRows.values.filter { it.postId == id }.map { it.id }.toSet()
@@ -326,6 +329,11 @@ class MemoryStore : Store {
         blocks.removeAll { it.first == id || it.second == id }
         idem.keys.removeAll { it.first == id }
         seriesFollows.removeAll { it.second == id || !posts.containsKey(it.first) }
+        momentRows.remove(id)
+        postViews.keys.removeAll { it.second == id }
+        noteRows.values.filter { it.author == id }.map { it.id }.forEach { nid -> noteRows.remove(nid); noteVotes.keys.removeAll { it.first == nid } }
+        noteVotes.keys.removeAll { it.second == id }
+        communityChat.values.removeAll { it.author == id }
         capsuleRows.values.removeAll { it.author == id || it.recipient == id }
         Unit
     }
@@ -381,6 +389,91 @@ class MemoryStore : Store {
     override fun upload(id: String) = synchronized(lock) { uploads[id] }
     override fun setUploadOffset(id: String, offset: Long) = synchronized(lock) { uploads[id]?.let { uploads[id] = it.copy(offset = offset) }; Unit }
     override fun deleteUpload(id: String) = synchronized(lock) { uploads.remove(id); Unit }
+
+    private val noteRows = LinkedHashMap<Long, NoteRow>()
+    private val noteVotes = HashMap<Pair<Long, Int>, Boolean>()
+    private var noteSeq = 1L
+
+    private fun counted(n: NoteRow) = n.copy(
+        helpful = noteVotes.count { (k, v) -> k.first == n.id && v },
+        unhelpful = noteVotes.count { (k, v) -> k.first == n.id && !v },
+    )
+
+    override fun addNote(postId: Long, author: Int, created: Long, text: String, source: String) = synchronized(lock) {
+        val row = NoteRow(noteSeq++, postId, author, created, text, source)
+        noteRows[row.id] = row
+        row
+    }
+
+    override fun note(id: Long) = synchronized(lock) { noteRows[id]?.let(::counted) }
+
+    override fun notesOf(postId: Long) = synchronized(lock) {
+        noteRows.values.filter { it.postId == postId && posts.containsKey(postId) }.map(::counted)
+    }
+
+    override fun deleteNote(id: Long) = synchronized(lock) {
+        noteRows.remove(id)
+        noteVotes.keys.removeAll { it.first == id }
+        Unit
+    }
+
+    override fun notesBy(author: Int, since: Long) = synchronized(lock) { noteRows.values.count { it.author == author && it.created >= since } }
+
+    override fun rateNote(noteId: Long, userId: Int, helpful: Boolean, at: Long) = synchronized(lock) {
+        if (noteRows.containsKey(noteId)) noteVotes[noteId to userId] = helpful
+    }
+
+    override fun unrateNote(noteId: Long, userId: Int) = synchronized(lock) { noteVotes.remove(noteId to userId); Unit }
+
+    override fun noteRatings(userId: Int, noteIds: Collection<Long>) = synchronized(lock) {
+        noteIds.mapNotNull { id -> noteVotes[id to userId]?.let { id to it } }.toMap()
+    }
+
+    private val postViews = HashMap<Pair<Long, Int>, Long>()
+
+    override fun recordViews(viewer: Int, postIds: Collection<Long>, at: Long) = synchronized(lock) {
+        postIds.filter { posts.containsKey(it) }.forEach { postViews.putIfAbsent(it to viewer, at) }
+    }
+
+    override fun viewCounts(postIds: Collection<Long>) = synchronized(lock) {
+        val ids = postIds.toSet()
+        postViews.keys.filter { it.first in ids }.groupingBy { it.first }.eachCount()
+    }
+
+    override fun viewTimes(author: Int, since: Long, limit: Int) = synchronized(lock) {
+        postViews.filter { (k, at) -> at >= since && posts[k.first]?.author == author }.values.sorted().takeLast(limit)
+    }
+
+    private val communityChat = LinkedHashMap<Long, CommunityMessageRow>()
+    private var communityChatSeq = 1L
+
+    override fun addCommunityMessage(community: Int, author: Int, created: Long, body: String) = synchronized(lock) {
+        val row = CommunityMessageRow(communityChatSeq++, community, author, created, body)
+        communityChat[row.id] = row
+        row
+    }
+
+    override fun communityMessage(id: Long) = synchronized(lock) { communityChat[id] }
+
+    override fun communityMessages(community: Int, after: Long?, before: Long?, limit: Int) = synchronized(lock) {
+        val all = communityChat.values.filter { it.community == community && (after == null || it.id > after) && (before == null || it.id < before) }
+        if (after != null) all.take(limit) else all.takeLast(limit)
+    }
+
+    override fun deleteCommunityMessage(id: Long) = synchronized(lock) { communityChat.remove(id); Unit }
+
+    private val momentRows = HashMap<Int, MomentRow>()
+
+    override fun setMoment(userId: Int, body: String, created: Long) = synchronized(lock) {
+        if (users.containsKey(userId)) momentRows[userId] = MomentRow(userId, body, created)
+        Unit
+    }
+
+    override fun clearMoment(userId: Int) = synchronized(lock) { momentRows.remove(userId); Unit }
+
+    override fun moments(users: Collection<Int>, since: Long) = synchronized(lock) {
+        users.mapNotNull { momentRows[it] }.filter { it.created >= since }.sortedByDescending { it.created }
+    }
 
     private val seriesFollows = HashSet<Pair<Long, Int>>()
     private val capsuleRows = LinkedHashMap<Long, CapsuleRow>()

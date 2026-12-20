@@ -878,3 +878,393 @@ final class MomentsTests: XCTestCase {
         XCTAssertTrue(Constellation.build(meId: me, friends: [], posts: [p], chats: [], witnessed: [], capsules: []).isEmpty)
     }
 }
+
+/// Правка после публикации: порядок карусели, обложка, подписи к фото.
+/// Те же проверки, что PostEditTest на Android.
+final class PostEditTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    private func photo(_ id: String) -> Attachment { Attachment(id: id, kind: .photo, fileName: "\(id).jpg") }
+
+    func testReorderCoverAndCaptions() {
+        let list = [photo("a"), photo("b"), photo("c")]
+        XCTAssertEqual(["b", "a", "c"], PostEdit.move(list, id: "a", by: 1).map(\.id))
+        XCTAssertEqual(list, PostEdit.move(list, id: "a", by: -1))
+        XCTAssertEqual(list, PostEdit.move(list, id: "c", by: 1))
+        XCTAssertEqual(["c", "a", "b"], PostEdit.cover(list, id: "c").map(\.id))
+        XCTAssertEqual(PostEdit.maxCaption, PostEdit.caption(list, id: "b", text: String(repeating: "x", count: 500))[1].caption.count)
+        var c = photo("c")
+        c.caption = "  Вершина  "
+        let kept = PostEdit.kept(list, [c, photo("zzz"), photo("a")])
+        XCTAssertEqual(["c", "a"], kept.map(\.id))
+        XCTAssertEqual("Вершина", kept[0].caption)
+    }
+
+    func testEditSavesOrderAndCaptions() {
+        let vm = AppModel(demoReplies: false)
+        vm.publish("Поход", media: [photo("a"), photo("b"), photo("c")])
+        let post = vm.state.posts[0]
+        let edited = PostEdit.caption(PostEdit.cover(post.media, id: "c"), id: "a", text: "Утро у озера")
+        XCTAssertNil(vm.saveEdit(post.id, post.text, edited))
+        let after = vm.state.posts.first { $0.id == post.id }!
+        XCTAssertEqual(["c", "a", "b"], after.media.map(\.id))
+        XCTAssertEqual("Утро у озера", after.media[1].caption)
+        XCTAssertNotNil(after.editedAt)
+        let codec = ApiCodec(me: Demo.me)
+        XCTAssertEqual("Утро у озера", codec.postOf(codec.postJson(after))?.media[1].caption)
+    }
+}
+
+/// Выбор ленты: «Друзья», «Для вас», свои ленты и «Почему я это вижу».
+/// Те же проверки, что FeedModesTest на Android.
+final class FeedModesTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 10_000_000)
+
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    private func post(_ id: Int64, _ author: Int, hoursAgo: Double, text: String = "запись", likes: Int = 0, comments: Int = 0) -> Post {
+        var p = Post(id: id, author: Demo.person(author)!, text: text, minutesAgo: 0)
+        p.createdAt = now.addingTimeInterval(-hoursAgo * 3600)
+        p.likes = likes
+        p.comments = comments
+        return p
+    }
+
+    func testChoiceKeys() {
+        XCTAssertEqual(.forYou, FeedChoice.of("foryou"))
+        XCTAssertEqual(.custom(7), FeedChoice.of("custom:7"))
+        XCTAssertEqual(.friends, FeedChoice.of("custom:x"))
+    }
+
+    func testForYouRanksCloseAndDiscussedHigher() {
+        let quiet = post(1, 4, hoursAgo: 1)
+        let discussed = post(2, 4, hoursAgo: 3, likes: 40, comments: 12)
+        let close = post(3, 2, hoursAgo: 2)
+        let stale = post(4, 2, hoursAgo: 24 * 7)
+        let ranked = FeedRank.forYou([quiet, discussed, close, stale], explore: [], following: [2, 4], closeness: [2: 1], now: now).map(\.id)
+        XCTAssertEqual(4, ranked.last)
+        XCTAssertLessThan(ranked.firstIndex(of: 2)!, ranked.firstIndex(of: 1)!)
+        XCTAssertLessThan(ranked.firstIndex(of: 3)!, ranked.firstIndex(of: 1)!)
+        let mixed = FeedRank.forYou([quiet], explore: [post(5, 5, hoursAgo: 1)], following: [4], closeness: [:], now: now)
+        XCTAssertEqual([1, 5], mixed.map(\.id))
+    }
+
+    func testCustomFeedRulesAndWhy() {
+        XCTAssertEqual(["горы", "море", "кофе"], FeedRank.parseTags("#Горы, море  #кофе"))
+        let hike = post(1, 2, hoursAgo: 1, text: "Утро на вершине #горы")
+        let sea = post(2, 4, hoursAgo: 1, text: "#море")
+        XCTAssertTrue(CustomFeed(id: 1, name: "Горы", tags: ["горы"]).matches(hike))
+        XCTAssertFalse(CustomFeed(id: 1, name: "Горы", tags: ["горы"]).matches(sea))
+        XCTAssertFalse(FeedRank.hasTag(post(3, 2, hoursAgo: 1, text: "#горыч"), "горы"))
+        let vera = CustomFeed(id: 2, name: "Вера", people: [2], kinds: [.text])
+        XCTAssertEqual([1], FeedRank.custom([hike, sea], explore: [], vera).map(\.id))
+        let why = FeedRank.why(hike, choice: .custom(2), meId: Demo.me.id, following: [2], closeness: [:], custom: vera, feedMark: nil, now: now)
+        XCTAssertEqual("Подходит под ленту «Вера»", why.first)
+        XCTAssertTrue(why.contains("Тип записи: Только текст"))
+
+        let p = post(4, 2, hoursAgo: 2, likes: 9, comments: 4)
+        let forYou = FeedRank.why(p, choice: .forYou, meId: Demo.me.id, following: [2], closeness: [2: 0.9], custom: nil, feedMark: nil, now: now)
+        XCTAssertTrue(forYou.contains("Многим понравилось: 9"))
+        XCTAssertTrue(forYou.contains("Свежая запись"))
+        XCTAssertEqual(["Популярно у других людей на сервере"],
+                       FeedRank.why(post(5, 5, hoursAgo: 30), choice: .forYou, meId: Demo.me.id, following: [2], closeness: [:], custom: nil, feedMark: nil, now: now))
+    }
+
+    func testCustomFeedsAreSavedAndChosen() throws {
+        let vm = AppModel(demoReplies: false)
+        XCTAssertEqual("Назовите ленту", vm.saveCustomFeed(CustomFeed(id: 0, name: "  ", tags: ["горы"])))
+        XCTAssertNil(vm.saveCustomFeed(CustomFeed(id: 0, name: "Горы", people: [2], tags: ["горы"])))
+        let f = try XCTUnwrap(vm.state.customFeeds.first)
+        XCTAssertEqual(FeedChoice.custom(f.id).key, vm.state.feedChoice)
+        let back = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(vm.snapshot()))
+        XCTAssertEqual(vm.state.customFeeds, back.customFeeds)
+        vm.deleteCustomFeed(f.id)
+        XCTAssertEqual(FeedChoice.friends.key, vm.state.feedChoice)
+    }
+}
+
+/// «Мгновения»: мысль на сутки над чатами, ответ — в личку. Те же проверки, что MomentNotesTest.
+final class MomentNotesTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    func testActiveKeepsFreshOnePerPerson() {
+        let now = Date()
+        let list = [
+            Moment(userId: 2, text: "старое", createdAt: now.addingTimeInterval(-Moments.ttl - 1)),
+            Moment(userId: 4, text: "первое", createdAt: now.addingTimeInterval(-5)),
+            Moment(userId: 4, text: "новое", createdAt: now.addingTimeInterval(-1)),
+            Moment(userId: 6, text: "", emoji: "☕", createdAt: now.addingTimeInterval(-2)),
+        ]
+        XCTAssertEqual(["новое", ""], Moments.active(list, now: now).map(\.text))
+        XCTAssertEqual("↩ «☕»\nи мне налей", Moments.reply(list[3], "  и мне налей "))
+    }
+
+    func testSetReplyAndSave() throws {
+        let vm = AppModel(demoReplies: false)
+        XCTAssertFalse(vm.state.momentsShown.isEmpty)
+        XCTAssertEqual("Напишите пару слов", vm.setMoment("  "))
+        XCTAssertNil(vm.setMoment(" Еду к морю ", emoji: "🌊"))
+        XCTAssertEqual("🌊 Еду к морю", Moments.title(try XCTUnwrap(vm.state.myMomentShown)))
+        let back = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(vm.snapshot()))
+        XCTAssertEqual(vm.state.myMoment?.text, back.myMoment?.text)
+        let m = vm.state.momentsShown[0]
+        XCTAssertNil(vm.replyToMoment(m, "Круто!"))
+        let chat = try XCTUnwrap(vm.state.chats.first { $0.peer.id == m.userId })
+        XCTAssertTrue(chat.messages.last?.text.hasPrefix("↩ «\(Moments.title(m))»") ?? false)
+        vm.clearMoment()
+        XCTAssertNil(vm.state.myMomentShown)
+    }
+}
+
+/// Живой чат группы. Те же проверки, что LiveRoomTest на Android.
+final class LiveRoomTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    func testMergeKeepsOrderAndReplacesPending() {
+        let room = LiveRoom(communityId: 7, messages: [
+            RoomMessage(id: 10, communityId: 7, authorId: 2, text: "привет", sentAt: 100),
+            RoomMessage(id: -1, communityId: 7, authorId: 1, text: "и тебе", sentAt: 200, pending: true),
+        ])
+        let merged = LiveChat.merge(room, [
+            RoomMessage(id: 12, communityId: 7, authorId: 1, text: "и тебе", sentAt: 210),
+            RoomMessage(id: 11, communityId: 7, authorId: 3, text: "всем", sentAt: 205),
+        ], meId: 1)
+        XCTAssertEqual([10, 11, 12], merged.messages.map(\.id))
+        XCTAssertEqual(12, LiveChat.lastId(merged))
+    }
+
+    func testOnlyMembersTalkAndEventsArrive() throws {
+        let vm = AppModel(demoReplies: false)
+        let joined = try XCTUnwrap(vm.state.groups.first { $0.joined })
+        vm.openRoom(joined.id)
+        XCTAssertEqual(joined.id, vm.state.liveRoom?.communityId)
+        XCTAssertNil(vm.sayInRoom("Пробежка в 8?"))
+        XCTAssertEqual("Пробежка в 8?", vm.state.liveRoom?.messages.last?.text)
+        vm.onRealtime(.communityChat(communityId: joined.id, message: ["id": 500, "community": joined.id, "author": 2, "text": "Я за!", "sentAt": 1000], deleted: 0))
+        XCTAssertTrue(vm.state.liveRoom?.messages.contains { $0.text == "Я за!" } ?? false)
+        vm.onRealtime(.communityChat(communityId: joined.id, message: nil, deleted: 500))
+        XCTAssertFalse(vm.state.liveRoom?.messages.contains { $0.id == 500 } ?? true)
+        vm.closeRoom()
+        XCTAssertNil(vm.state.liveRoom)
+        if let g = vm.state.groups.first(where: { !$0.joined }) {
+            vm.openRoom(g.id)
+            XCTAssertNil(vm.state.liveRoom)
+        }
+    }
+}
+
+/// Статистика автора. Те же проверки, что AuthorStatsTest на Android.
+final class AuthorStatsTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    func testHoursShiftToLocalTime() {
+        let utc = (0..<24).map { $0 == 9 ? 5 : ($0 == 23 ? 2 : 0) }
+        // Москва: UTC+3 — 9:00 UTC это 12:00, 23:00 UTC — 2:00 ночи
+        let local = AuthorStatsMath.shiftHours(utc, offsetHours: 3)
+        XCTAssertEqual(local[12], 5)
+        XCTAssertEqual(local[2], 2)
+        XCTAssertEqual(AuthorStatsMath.bestHours(local), [2, 12])
+        XCTAssertEqual(AuthorStatsMath.bestHours(Array(repeating: 0, count: 24)), [])
+        XCTAssertEqual(AuthorStatsMath.shiftHours(utc, offsetHours: -5)[4], 5)
+    }
+
+    func testParsesServerAnswer() {
+        let o: JSONObject = [
+            "days": 7, "posts": 2, "views": 30, "likes": 4, "comments": 2, "followers": 10, "newFollowers": 3,
+            "byDay": Array(0..<7), "byHour": (0..<24).map { $0 == 0 ? 7 : 0 },
+            "top": [["id": 5, "text": "Привет", "views": 20, "likes": 3, "comments": 1]],
+        ]
+        let st = AuthorStatsMath.parse(o, offsetHours: 3)
+        XCTAssertEqual(st.views, 30)
+        XCTAssertEqual(st.newFollowers, 3)
+        XCTAssertEqual(st.byHour[3], 7)
+        XCTAssertEqual(st.engagement, 20)
+        XCTAssertEqual(st.top.map(\.id), [5])
+        XCTAssertFalse(st.estimated)
+    }
+
+    @MainActor func testDemoEstimatesFromOwnPosts() throws {
+        let vm = AppModel(demoReplies: false)
+        vm.publish("Моя запись для статистики")
+        vm.openProfileSection(.stats)
+        let st = try XCTUnwrap(vm.state.authorStats)
+        XCTAssertTrue(st.estimated)
+        XCTAssertEqual(st.days, 7)
+        XCTAssertEqual(st.byDay.count, 7)
+        XCTAssertEqual(st.byHour.count, 24)
+        XCTAssertGreaterThanOrEqual(st.posts, 1)
+        XCTAssertEqual(st.byDay.reduce(0, +), st.views)
+        XCTAssertEqual(st.byHour.reduce(0, +), st.views)
+        XCTAssertTrue(st.top.contains { $0.text == "Моя запись для статистики" })
+        vm.loadStats(30)
+        XCTAssertEqual(vm.state.authorStats?.byDay.count, 30)
+    }
+}
+
+/// «Заметки читателей». Те же проверки, что ReaderNotesTest на Android.
+final class ReaderNotesTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    private func note(_ helpful: Int, _ unhelpful: Int, rating: Bool? = nil, id: Int64 = 1) -> NoteItem {
+        NoteItem(id: id, text: "Контекст к записи", source: "", createdAt: nil, helpful: helpful, unhelpful: unhelpful,
+                 shown: helpful >= 3 && helpful >= 2 * unhelpful, mine: false, canRate: true, rating: rating)
+    }
+
+    func testChecksTextAndSource() {
+        XCTAssertNotNil(ReaderNotes.problem("Коротко", source: ""))
+        XCTAssertNotNil(ReaderNotes.problem(String(repeating: "x", count: 501), source: ""))
+        XCTAssertNotNil(ReaderNotes.problem("Достаточно длинная заметка", source: "javascript:alert(1)"))
+        XCTAssertNil(ReaderNotes.problem("Достаточно длинная заметка", source: ""))
+        XCTAssertNil(ReaderNotes.problem("Достаточно длинная заметка", source: "https://example.org/a?b=1"))
+        XCTAssertEqual(ReaderNotes.host("https://www.example.org/path?q=1"), "example.org")
+    }
+
+    func testRatingRightAwayAndShownRule() {
+        let third = ReaderNotes.rated(note(2, 0), true)
+        XCTAssertEqual(third.helpful, 3)
+        XCTAssertTrue(third.shown)
+        let flipped = ReaderNotes.rated(third, false)
+        XCTAssertEqual(flipped.helpful, 2)
+        XCTAssertEqual(flipped.unhelpful, 1)
+        XCTAssertFalse(flipped.shown)
+        let cleared = ReaderNotes.rated(flipped, nil)
+        XCTAssertEqual(cleared.unhelpful, 0)
+        XCTAssertNil(cleared.rating)
+        XCTAssertFalse(ReaderNotes.rated(note(4, 2), false).shown)
+        XCTAssertEqual(ReaderNotes.sorted([note(1, 0, id: 1), note(5, 0, id: 2), note(2, 0, id: 3)]).map(\.id), [2, 3, 1])
+    }
+
+    func testParsesServerNoteAndKeepsItWithPost() throws {
+        let n = ReaderNotes.parse(["id": 7, "text": "Высота уточнена в 2020", "source": "https://example.org",
+                                   "helpful": 3, "unhelpful": 1, "shown": true, "mine": false, "canRate": true, "rating": "helpful"])
+        XCTAssertEqual(n.rating, true)
+        XCTAssertTrue(n.shown)
+        XCTAssertEqual(ReaderNotes.parse(["rating": "unhelpful"]).rating, false)
+        XCTAssertNil(ReaderNotes.parse(["rating": NSNull()]).rating)
+
+        // С сервера — в запись
+        let codec = ApiCodec(me: Demo.me)
+        var o = codec.postJson(Demo.posts[0])
+        o["note"] = ["id": 7, "text": "Высота уточнена в 2020", "source": "https://example.org"]
+        XCTAssertEqual(codec.postOf(o)?.note, ReaderNote(id: 7, text: "Высота уточнена в 2020", source: "https://example.org"))
+        // И сохраняется на телефоне вместе с записью
+        var post = Demo.posts[0]
+        post.note = ReaderNote(id: 7, text: "Высота уточнена в 2020", source: "https://example.org")
+        let back = try JSONDecoder().decode(Post.self, from: JSONEncoder().encode(post))
+        XCTAssertEqual(back.note, post.note)
+    }
+
+    func testServerErrorsInWords() {
+        XCTAssertEqual(ReaderNotes.errorText(NetError(.client, code: 429, message: "{\"error\":\"Не больше 5 заметок в сутки\"}")), "Не больше 5 заметок в сутки")
+        XCTAssertEqual(ReaderNotes.errorText(NetError(.offline)), "Нет связи")
+    }
+
+    @MainActor func testDemoHasNoNotes() throws {
+        let vm = AppModel(demoReplies: false)
+        let post = try XCTUnwrap(vm.state.posts.first)
+        XCTAssertFalse(vm.canNote(post))
+        vm.openNotes(post.id)
+        let sheet = try XCTUnwrap(vm.state.notesSheet)
+        XCTAssertFalse(sheet.loading)
+        XCTAssertNotNil(sheet.error)
+        vm.closeNotes()
+        XCTAssertNil(vm.state.notesSheet)
+    }
+}
+
+/// Расшифровка голосовых и видео. Те же проверки, что TranscriptsTest на Android.
+final class TranscriptsTests: XCTestCase {
+    private final class FakeSpeech: SpeechEngine {
+        let text: String
+        var calls = 0
+        init(_ text: String) { self.text = text }
+        var available: Bool { true }
+        func transcribe(_ url: URL, language: String, onProgress: @escaping (Double) -> Void) async throws -> String {
+            calls += 1
+            onProgress(0.5)
+            return text
+        }
+    }
+
+    private let voice = Attachment(id: "v1", kind: .document, fileName: "voice.m4a", voiceFlag: true, durationMs: 5_000)
+
+    override func setUp() {
+        super.setUp()
+        L10n.shared.setLanguage(.ru)
+        L10n.shared.systemLanguage = "ru"
+    }
+
+    func testJoinsSegmentsIntoText() {
+        XCTAssertEqual(Transcripts.join([" привет  как дела", "", "завтра в   семь "]), "Привет как дела Завтра в семь")
+        XCTAssertEqual(Transcripts.join([" ", ""]), "")
+        XCTAssertEqual(Transcripts.shown(""), "Речи не слышно")
+    }
+
+    func testVoiceAndVideoOnly() {
+        XCTAssertTrue(Transcripts.eligible(voice))
+        XCTAssertTrue(Transcripts.eligible(Attachment(id: "x", kind: .video, fileName: "a.mp4")))
+        XCTAssertFalse(Transcripts.eligible(Attachment(id: "x", kind: .photo, fileName: "a.jpg")))
+        XCTAssertFalse(Transcripts.eligible(Attachment(id: "x", kind: .document, fileName: "a.pdf")))
+        var long = voice
+        long.durationMs = 11 * 60_000
+        XCTAssertTrue(Transcripts.tooLong(long))
+        XCTAssertEqual(Transcripts.key(Attachment(id: "", kind: .video, fileName: "a.mp4")), "a.mp4")
+    }
+
+    @MainActor func testSaysWhyItCannot() {
+        let vm = AppModel(demoReplies: false)
+        vm.transcribe(voice)
+        guard case .failed = vm.transcriptOf(voice) else { return XCTFail("нет распознавания — должна быть причина") }
+        let fake = FakeSpeech("не должно звать")
+        vm.attachSpeech(fake)
+        XCTAssertTrue(vm.canTranscribe)
+        let long = Attachment(id: "v2", kind: .document, fileName: "long.m4a", voiceFlag: true, durationMs: 20 * 60_000)
+        vm.transcribe(long)
+        guard case .failed(let reason) = vm.transcriptOf(long) else { return XCTFail() }
+        XCTAssertTrue(reason.contains("10 минут"))
+        let remote = Attachment(id: "v3", kind: .document, fileName: "/v1/uploads/abc", voiceFlag: true)
+        vm.transcribe(remote)
+        guard case .failed = vm.transcriptOf(remote) else { return XCTFail() }
+        XCTAssertEqual(fake.calls, 0)
+    }
+
+    @MainActor func testTextIsReadyAndKept() async throws {
+        let vm = AppModel(demoReplies: false)
+        vm.attachSpeech(FakeSpeech("Буду через пять минут"))
+        vm.transcribe(voice)
+        for _ in 0..<100 {
+            if case .done = vm.transcriptOf(voice) { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(vm.transcriptOf(voice), .done("Буду через пять минут"))
+        // Хранится на телефоне вместе с остальным
+        let data = try JSONEncoder().encode(vm.snapshot())
+        let back = AppModel(demoReplies: false)
+        back.restore(try JSONDecoder().decode(Snapshot.self, from: data))
+        XCTAssertEqual(back.transcriptOf(voice), .done("Буду через пять минут"))
+    }
+}

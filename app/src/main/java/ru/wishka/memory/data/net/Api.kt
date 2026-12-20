@@ -308,11 +308,70 @@ class Api(
     /** Мои отложенные записи — ещё не вышли, видны только мне. */
     suspend fun scheduled(): List<Post> = posts(getJson("/v1/me/scheduled")).items
 
+    /** Живой чат группы: последние (или новее after) и сколько участников на связи. */
+    suspend fun communityChat(id: Int, after: Long = 0): Pair<List<ru.wishka.memory.data.RoomMessage>, Int> {
+        val o = getJson("/v1/communities/$id/chat" + if (after > 0) "?after=$after" else "")
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let(::roomMessage) } to o.optInt("online")
+    }
+
+    /** Сообщение живого чата из JSON сервера. */
+    fun roomMessage(o: JSONObject): ru.wishka.memory.data.RoomMessage {
+        ru.wishka.memory.data.Directory.remember(o.optJSONObject("authorInfo"))
+        return ru.wishka.memory.data.RoomMessage(
+            o.optLong("id"), o.optInt("community"), ru.wishka.memory.data.Directory.local(o.optInt("author")),
+            o.optString("text"), o.optLong("sentAt"), o.optLong("replyTo"),
+        )
+    }
+
+    /** Статистика автора за days дней; часы — в местное время. */
+    suspend fun stats(days: Int, offsetHours: Int): ru.wishka.memory.data.AuthorStats =
+        ru.wishka.memory.data.AuthorStatsMath.parse(getJson("/v1/me/stats", mapOf("days" to "$days")), offsetHours)
+
+    /** «Мгновения»: мои и тех, на кого я подписан, за сутки. */
+    suspend fun moments(): List<ru.wishka.memory.data.Moment> {
+        val arr = getJson("/v1/moments").optJSONArray("items") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { o ->
+                ru.wishka.memory.data.Directory.remember(o.optJSONObject("authorInfo"))
+                ru.wishka.memory.data.Moment(
+                    ru.wishka.memory.data.Directory.local(o.optInt("user")), o.optString("text"), o.optString("emoji"), o.optLong("createdAt"),
+                )
+            }
+        }
+    }
+
     /** Серия целиком: части, которые мне видны, по порядку; жду ли продолжения. */
     suspend fun series(id: Long): Pair<List<Post>, Boolean> {
         val o = getJson("/v1/series/$id")
         return posts(o).items to o.optBoolean("following")
     }
+
+    // ── Заметки читателей ──────────────────────────────────────────────
+
+    /** Заметки к записи (показанные сверху) и можно ли мне написать свою. */
+    suspend fun notes(postId: Long): Pair<List<ru.wishka.memory.data.NoteItem>, Boolean> {
+        val o = getJson("/v1/posts/$postId/notes")
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(ru.wishka.memory.data.ReaderNotes::parse) } to o.optBoolean("canWrite")
+    }
+
+    suspend fun addNote(postId: Long, text: String, source: String, key: String): ru.wishka.memory.data.NoteItem =
+        ru.wishka.memory.data.ReaderNotes.parse(sendJson("POST", "/v1/posts/$postId/notes", JSONObject().put("text", text).put("source", source), key))
+
+    /** helpful: true/false — оценить, null — снять оценку. */
+    suspend fun rateNote(noteId: Long, helpful: Boolean?): ru.wishka.memory.data.NoteItem =
+        ru.wishka.memory.data.ReaderNotes.parse(
+            if (helpful == null) sendJson("DELETE", "/v1/notes/$noteId/rating", JSONObject(), null)
+            else sendJson("PUT", "/v1/notes/$noteId/rating", JSONObject().put("helpful", helpful), null),
+        )
+
+    suspend fun deleteNote(noteId: Long) {
+        sendJson("DELETE", "/v1/notes/$noteId", JSONObject(), null)
+    }
+
+    /** Одна запись — свежая (например, когда под ней появилась заметка). */
+    suspend fun post(postId: Long): Post = codec().postOf(getJson("/v1/posts/$postId"))
 
     /** «Капсулы встречи»: отправленные и полученные (запечатанные мне — без текста). */
     suspend fun capsules(): List<ru.wishka.memory.data.Capsule> {

@@ -102,6 +102,9 @@ struct GroupScreen: View {
         .onChange(of: model.state.openProduct) { _, key in
             if key?.groupId == group.id { showShop = true }
         }
+        .fullScreenCover(isPresented: roomShown) {
+            if let room = model.state.liveRoom { LiveRoomScreen(model: model, group: group, room: room) }
+        }
         .fullScreenCover(item: openProduct) { product in
             ProductCover(model: model, group: group, product: product)
         }
@@ -218,6 +221,10 @@ struct GroupScreen: View {
         .clipped()
     }
 
+    private var roomShown: Binding<Bool> {
+        Binding(get: { model.state.liveRoom?.communityId == group.id }, set: { if !$0 { model.closeRoom() } })
+    }
+
     private var about: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !group.description.isEmpty {
@@ -225,6 +232,9 @@ struct GroupScreen: View {
             }
             if !group.joined {
                 AccentButton(title: t("Вступить"), accent: accent) { model.toggleGroup(group.id) }
+            } else {
+                // Живой чат: общий разговор участников, в реальном времени
+                AccentButton(title: "💬 " + t("Живой чат"), accent: accent, fullWidth: true) { model.openRoom(group.id) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

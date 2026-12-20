@@ -168,6 +168,8 @@ struct RootView: View {
             if let account {
                 // Ключ сквозного шифрования — в Связке ключей телефона
                 model.attachKeys(SecureStore())
+                // Расшифровка голосовых и видео — на самом телефоне
+                model.attachSpeech(SpeechToText())
                 model.setAccount(username: account.username, displayName: account.displayName, info: account.info)
                 // Вход на сервер с плашки: пароль проверяется на телефоне
                 model.passwordCheck = auth.passwordChecker(account.username)

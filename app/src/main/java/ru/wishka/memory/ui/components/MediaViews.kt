@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -136,11 +137,15 @@ fun GifBadge(modifier: Modifier = Modifier) {
 fun PostMedia(media: List<Attachment>, onOpen: (Attachment) -> Unit, modifier: Modifier = Modifier, height: Dp = 260.dp) {
     if (media.isEmpty()) return
     if (media.size == 1) {
-        MediaTile(media[0], modifier.fillMaxWidth().height(height).pinchZoom().clip(RoundedCornerShape(16.dp)), onClick = { onOpen(media[0]) })
+        Column(modifier.fillMaxWidth()) {
+            MediaTile(media[0], Modifier.fillMaxWidth().height(height).pinchZoom().clip(RoundedCornerShape(16.dp)), onClick = { onOpen(media[0]) })
+            MediaCaption(media[0].caption)
+        }
         return
     }
     val pager = rememberPagerState(pageCount = { media.size })
-    Box(modifier = modifier.fillMaxWidth().height(height).pinchZoom().clip(RoundedCornerShape(16.dp))) {
+    Column(modifier.fillMaxWidth()) {
+    Box(modifier = Modifier.fillMaxWidth().height(height).pinchZoom().clip(RoundedCornerShape(16.dp))) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
             MediaTile(media[page], Modifier.fillMaxSize(), onClick = { onOpen(media[page]) })
         }
@@ -156,6 +161,21 @@ fun PostMedia(media: List<Attachment>, onOpen: (Attachment) -> Unit, modifier: M
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
+    // Подпись того фото, что сейчас на экране
+    MediaCaption(media.getOrNull(pager.currentPage)?.caption.orEmpty())
+    }
+}
+
+/** Подпись к фото под каруселью; пустая — ничего. */
+@Composable
+private fun MediaCaption(caption: String) {
+    if (caption.isBlank()) return
+    Text(
+        caption,
+        style = MaterialTheme.typography.bodyMedium,
+        color = Palette.Mist,
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp),
+    )
 }
 
 /** Документ: значок, имя и размер. Нажатие — открыть в подходящем приложении. */
@@ -219,6 +239,27 @@ fun MediaViewer(attachment: Attachment, onClose: () -> Unit, onPerson: ((Int) ->
                 }
             }
             if (attachment.kind == MediaKind.Photo) PhotoTagsLayer(attachment, onPerson)
+            // Видео — текстом: вверху, рядом с крестиком (внизу — кнопки плеера)
+            if (attachment.kind == MediaKind.Video) {
+                TranscriptLine(
+                    attachment,
+                    Modifier.align(Alignment.TopStart).statusBarsPadding()
+                        .padding(start = 68.dp, top = 16.dp, end = 16.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(14.dp)).padding(8.dp),
+                    onDark = true,
+                )
+            }
+            // Подпись к фото — внизу, поверх затемнения
+            if (attachment.caption.isNotBlank()) {
+                Text(
+                    attachment.caption,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Palette.Ink,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
+                        .navigationBarsPadding().padding(horizontal = 20.dp, vertical = 18.dp),
+                )
+            }
             Box(
                 modifier = Modifier
                     .statusBarsPadding()

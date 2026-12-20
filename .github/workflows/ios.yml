@@ -91,6 +91,23 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | tee build/xcodebuild-test.log
 
+      # При параллельном запуске xcodebuild пишет в лог только «failed» —
+      # без строки и причины. Достаём их из Tests.xcresult прямо в лог
+      - name: Почему упали тесты
+        if: failure()
+        run: |
+          test -d build/Tests.xcresult || exit 0
+          xcrun xcresulttool get test-results summary --path build/Tests.xcresult > build/test-summary.json || exit 0
+          python3 - <<'PY'
+          import json
+          s = json.load(open("build/test-summary.json"))
+          failures = s.get("testFailures", [])
+          print(f"Упало тестов: {len(failures)}")
+          for f in failures:
+              print(f"::error title={f.get('testName', '')}::{f.get('failureText', '').strip()}")
+              print(f"  {f.get('testIdentifierString', '')}: {f.get('failureText', '').strip()}")
+          PY
+
       # Проверочная сборка под настоящий iPhone (arm64, без подписи):
       # ловит то, что собирается для симулятора, но не для устройства
       - name: Сборка под iPhone

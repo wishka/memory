@@ -41,6 +41,7 @@ struct ProfileSectionScreen: View {
         case .tagged: return plural(state.taggedPosts.count, "запись", "записи", "записей")
         case .capsules: return state.sealedForMe > 0 ? tf("ждут встречи: %s", state.sealedForMe) : ""
         case .constellation: return ""
+        case .stats: return tf("за %s дн.", state.statsDays)
         }
     }
 
@@ -124,6 +125,8 @@ struct ProfileSectionScreen: View {
             }
         case .capsules:
             CapsulesList(model: model)
+        case .stats:
+            StatsSection(model: model)
         case .music, .stickers, .recap, .shelf, .premium, .constellation:
             // «Моя музыка», «Студия», «Итоги», «Полка» и «Memory+» — свои экраны (MainScreen), сюда не попадают
             EmptyView()
