@@ -4,7 +4,7 @@ import SwiftUI
 /// времени. Нажатие на сообщение — ответить или удалить. То же — LiveRoomScreen.kt.
 struct LiveRoomScreen: View {
     let model: AppModel
-    let group: Group
+    let group: MemoryGroup
     let room: LiveRoom
     @State private var text = ""
     @State private var replyTo: RoomMessage?
