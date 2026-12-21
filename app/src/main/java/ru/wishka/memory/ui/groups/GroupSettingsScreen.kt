@@ -101,7 +101,7 @@ fun GroupSettingsScreen(vm: AppViewModel, group: Group, contentPadding: PaddingV
         }
     }
     tuning?.let { picked ->
-        ru.wishka.memory.ui.components.PhotoTuneEditor(picked.path, aspect = 16f / 9f, title = t("Заставка группы")) { tuned ->
+        ru.wishka.memory.ui.components.PhotoTuneEditor(picked.path, aspect = 16f / 9f, title = t("Заставка группы"), onDone = { tuned: String? ->
             tuning = null
             if (tuned == null) {
                 MediaFiles.delete(picked)
@@ -112,7 +112,7 @@ fun GroupSettingsScreen(vm: AppViewModel, group: Group, contentPadding: PaddingV
                 group.cover?.let { MediaFiles.delete(it) }
                 vm.setGroupCover(group.id, picked.copy(path = tuned, name = file.name, size = file.length(), mime = "image/jpeg"))
             }
-        }
+        })
     }
 
     LazyColumn(

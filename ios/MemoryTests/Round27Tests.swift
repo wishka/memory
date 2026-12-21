@@ -2,10 +2,10 @@ import UIKit
 import XCTest
 @testable import Memory
 
-/// Раунд 27: жесты в редакторе стикеров, правка заставки группы, фото и
+/// Раунд 32: жесты в редакторе стикеров, правка заставки группы, фото и
 /// гифки в комментариях, фото в записях без обрезки. Те же проверки, что
 /// Round32Test на Android.
-final class Round27Tests: XCTestCase {
+final class Round32Tests: XCTestCase {
     private var clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
 
     override func setUp() {
