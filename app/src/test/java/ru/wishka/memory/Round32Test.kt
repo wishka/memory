@@ -23,7 +23,8 @@ import kotlin.math.abs
  * фото и гифки в комментариях, фото в записях без обрезки.
  */
 class Round32Test {
-    private fun near(a: Float, b: Float) = assertTrue("$a ≈ $b", abs(a - b) < 1e-4f)
+    // Float: у тысяч пикселей своя погрешность — сравниваем с запасом по величине
+    private fun near(a: Float, b: Float) = assertTrue("$a ≈ $b", abs(a - b) <= 1e-4f * maxOf(1f, abs(b)))
 
     // ── Стикеры: щипок и сдвиг ─────────────────────────────────────
 

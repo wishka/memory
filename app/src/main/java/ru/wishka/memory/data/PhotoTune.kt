@@ -78,7 +78,8 @@ object PhotoTunes {
         val ch = (1f / aspect / s).coerceAtMost(h.toFloat())
         val left = ((w * s - 1f) / 2 - c.panX) / s
         val top = ((h * s - 1f / aspect) / 2 - c.panY) / s
-        return CropBox(left.coerceIn(0f, w - cw), top.coerceIn(0f, h - ch), cw, ch)
+        // max(0, …): погрешность Float не должна дать пустой диапазон (coerceIn упал бы)
+        return CropBox(left.coerceIn(0f, max(0f, w - cw)), top.coerceIn(0f, max(0f, h - ch)), cw, ch)
     }
 
     /** Цвет: фильтр, потом ползунки. Матрица 3 × 4, как у видео. */
