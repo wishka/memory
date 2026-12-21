@@ -265,7 +265,7 @@ fun CommentsSheet(
                         .clip(CircleShape)
                         .background(
                             if (!canSend) Brush.linearGradient(listOf(Palette.Plum, Palette.Plum))
-                            else Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))
+                            else Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))
                         )
                         .clickable(enabled = canSend) {
                             if (attached.isNotEmpty() && onSendMedia != null) {
@@ -278,7 +278,7 @@ fun CommentsSheet(
                             replyTo = ""
                         },
                     contentAlignment = Alignment.Center,
-                ) { Glyph(LineIcon.Send, if (!canSend) Palette.Mist else Palette.Ink) }
+                ) { Glyph(LineIcon.Send, if (!canSend) Palette.Mist else Palette.OnAccent) }
             }
         }
     }

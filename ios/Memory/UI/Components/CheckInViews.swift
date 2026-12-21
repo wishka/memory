@@ -22,7 +22,7 @@ struct CheckInBadge: View {
             Text(checkIn.emoji)
                 .font(.system(size: 24))
                 .frame(width: 48, height: 48)
-                .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(checkIn.displayTitle.uppercased()).textStyle(.label, Palette.lilac).lineLimit(1)
                 if !checkIn.subject.isEmpty {
@@ -328,10 +328,10 @@ struct CompanionsPicker: View {
                                     ZStack(alignment: .bottomTrailing) {
                                         Avatar(user: f, size: 40)
                                             .padding(2)
-                                            .overlay(Circle().stroke(on ? Palette.orchid : Color.clear, lineWidth: 2))
+                                            .overlay(Circle().stroke(on ? Palette.accentA : Color.clear, lineWidth: 2))
                                         if on {
-                                            Text("✓").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.ink)
-                                                .frame(width: 16, height: 16).background(Circle().fill(Palette.orchid))
+                                            Text("✓").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.onAccent)
+                                                .frame(width: 16, height: 16).background(Circle().fill(Palette.accentA))
                                         }
                                     }
                                     Text(f.firstName).textStyle(.label, on ? Palette.ink : Palette.mist).lineLimit(1)

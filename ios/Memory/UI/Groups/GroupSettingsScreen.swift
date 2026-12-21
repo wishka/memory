@@ -50,10 +50,10 @@ struct GroupSettingsScreen: View {
                         FlowLayout(spacing: 10) {
                             PhotosPicker(selection: $coverItem, matching: .images) {
                                 Text(t("Сменить заставку").uppercased())
-                                    .textStyle(.label)
+                                    .textStyle(.label, Palette.onAccent)
                                     .padding(.horizontal, 20)
                                     .padding(.vertical, 10)
-                                    .background(Capsule().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .leading, endPoint: .trailing)))
+                                    .background(Capsule().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .leading, endPoint: .trailing)))
                             }
                             if let cover = group.cover, cover.kind == .photo {
                                 GhostButton(title: t("Править")) {
@@ -156,7 +156,7 @@ struct GroupSettingsScreen: View {
                         Spacer()
                         Toggle("", isOn: Binding(get: { !group.muted }, set: { _ in model.toggleGroupMute(group.id) }))
                             .labelsHidden()
-                            .tint(Palette.orchid)
+                            .tint(Palette.accentA)
                             .accessibilityLabel(t("Уведомления группы"))
                     }
                     .padding(.horizontal, 16)

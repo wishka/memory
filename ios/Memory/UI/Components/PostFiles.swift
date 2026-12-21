@@ -74,9 +74,9 @@ struct AudioRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Button { audio.toggle(MediaFiles.url(file)) } label: {
-                Glyph(kind: audio.playing ? .pause : .play, color: Palette.ink, size: 18)
+                Glyph(kind: audio.playing ? .pause : .play, color: Palette.onAccent, size: 18)
                     .frame(width: 40, height: 40)
-                    .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(audio.playing ? LineIcon.pause.label : LineIcon.play.label)

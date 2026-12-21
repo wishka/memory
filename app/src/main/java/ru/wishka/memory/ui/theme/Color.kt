@@ -52,6 +52,10 @@ class PaletteColors(
     val lilac: Color, val orchid: Color, val violet: Color, val plum: Color,
     val night: Color, val ocean: Color, val sky: Color,
     val void: Color, val ink: Color, val mist: Color, val line: Color, val pearlPink: Color,
+    /** Градиент главных кнопок и значков-«капель»: от accentA к accentB. */
+    val accentA: Color, val accentB: Color,
+    /** Текст и значки на этом градиенте. */
+    val onAccent: Color,
 )
 
 /**
@@ -61,8 +65,11 @@ class PaletteColors(
  * два служебных: почти чёрный фон и светлый текст с лиловым оттенком —
  * чистый белый на таком фоне режет глаз.
  *
- * Светлая тема — «рассвет» той же гаммы: заливки (кнопки, свои
- * сообщения, стекло) — пастельные, текст и значки — тёмные. Названия
+ * Светлая тема — «рассветная туманность» той же гаммы: фон — светлый,
+ * с сиреневыми и голубыми пятнами туманности; карточки — матовое
+ * стекло; заливки (свои сообщения) — пастельные, текст — тёмный; а
+ * главные кнопки — тот же сочный градиент орхидея → небо, что в тёмной
+ * теме, с белым текстом (accentA/accentB/onAccent). Названия
  * цветов значат одно и то же в обеих темах: Ink — текст, Mist —
  * второстепенный текст, Orchid/Ocean — градиент кнопок, Lilac — акцент.
  */
@@ -80,6 +87,9 @@ object Palette {
         mist = Color(0xFF9C93B8),    // второстепенный текст
         line = Color(0x33BC92CD),    // тонкие линии и рамки
         pearlPink = Color(0xFFFF9EDE), // удаление и прочее необратимое — как на iPhone
+        accentA = Color(0xFF844CAD),   // кнопки — орхидея → океан
+        accentB = Color(0xFF195699),
+        onAccent = Color(0xFFEDE6F5),
     )
 
     val Light = PaletteColors(
@@ -87,7 +97,7 @@ object Palette {
         orchid = Color(0xFFD7B9F0),  // градиенты и кнопки — пастель
         violet = Color(0xFFE6D6F7),  // свои сообщения, заливки
         plum = Color(0xFFFFFFFF),    // стекло — белое
-        night = Color(0xFFF7F3FD),   // основной фон
+        night = Color(0xFFF8F4FD),   // основной фон
         ocean = Color(0xFFBDD8F5),   // вторичный акцент — пастель
         sky = Color(0xFF2C6CAE),     // ссылки, индикаторы
         void = Color(0xFFEDE6F8),    // глубина фона
@@ -95,6 +105,9 @@ object Palette {
         mist = Color(0xFF6A6285),    // второстепенный текст
         line = Color(0x337A47A8),    // линии и рамки
         pearlPink = Color(0xFFC0398C), // удаление — насыщеннее, чтобы читалось
+        accentA = Color(0xFF844CAD),   // кнопки — орхидея → небо, сочно, как ночью
+        accentB = Color(0xFF2C6CAE),   // чуть глубже неба #307EC0: белый текст читается (контраст ≥ 4.5)
+        onAccent = Color(0xFFFFFFFF),
     )
 
     val current: PaletteColors get() = if (ThemeState.light) Light else Dark
@@ -111,6 +124,9 @@ object Palette {
     val Mist: Color get() = current.mist
     val Line: Color get() = current.line
     val PearlPink: Color get() = current.pearlPink
+    val AccentA: Color get() = current.accentA
+    val AccentB: Color get() = current.accentB
+    val OnAccent: Color get() = current.onAccent
 
     /** Текст и значки поверх фото и видео — светлые в любой теме. */
     val OnMedia: Color get() = Dark.ink

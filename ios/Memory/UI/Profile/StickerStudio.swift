@@ -168,9 +168,9 @@ struct StickerStudioScreen: View {
     private func createTile(_ icon: LineIcon, _ title: String, _ hint: String, locked: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                Glyph(kind: icon, color: Palette.ink, size: 22)
+                Glyph(kind: icon, color: Palette.onAccent, size: 22)
                     .frame(width: 40, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
                 HStack(spacing: 8) {
                     Text(title).textStyle(.title)
                     if locked { PlusBadge() }
@@ -810,7 +810,7 @@ private struct StickerEditor: View {
                 }
             }
             Toggle(isOn: $badge.glass) { Text(t("Кристальное стекло")).textStyle(.body) }
-                .tint(Palette.orchid)
+                .tint(Palette.accentA)
         }
     }
 

@@ -250,11 +250,11 @@ private struct GuideTopicCard: View {
                             HStack(alignment: .top, spacing: 10) {
                                 Text("\(i + 1)")
                                     .font(.custom(Fonts.interMedium, size: 11))
-                                    .foregroundStyle(Palette.ink)
+                                    .foregroundStyle(Palette.onAccent)
                                     .frame(width: 22, height: 22)
                                     .background(
                                         Circle().fill(
-                                            LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                            LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)
                                         )
                                     )
                                 Text(topic.steps[i].text)

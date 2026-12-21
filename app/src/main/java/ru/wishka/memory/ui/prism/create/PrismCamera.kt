@@ -399,7 +399,7 @@ private fun Shutter(progress: Float, recording: Boolean, paused: Boolean, onClic
             modifier = Modifier
                 .size(if (recording && !paused) 30.dp else 62.dp)
                 .clip(if (recording && !paused) RoundedCornerShape(8.dp) else CircleShape)
-                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))),
+                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
         )
     }
 }

@@ -10,22 +10,41 @@
   --pink: #ff8fb8;
   --ok: #7fe3b0;
   --radius: 18px;
+  /* Главная кнопка: градиент и текст на нём */
+  --accent-a: var(--lilac);
+  --accent-b: var(--pink);
+  --on-accent: #14152e;
   color-scheme: dark;
 }
 
+/* Светлая тема — «рассветная туманность», как в приложении: светлый фон
+   с сиреневыми и голубыми пятнами, карточки — матовое стекло, главная
+   кнопка — сочный градиент орхидея → небо с белым текстом. */
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #f6f4ff;
-    --bg2: #ffffff;
-    --card: #ffffff;
-    --line: #e3def7;
-    --ink: #1c1a3a;
-    --mist: #6d6a92;
-    --lilac: #7b5cf0;
-    --pink: #d9467a;
+    --bg: #f8f4fd;
+    --bg2: rgba(255, 255, 255, .78);
+    --card: rgba(255, 255, 255, .66);
+    --line: rgba(122, 71, 168, .22);
+    --ink: #1f1a33;
+    --mist: #6a6285;
+    --lilac: #7a47a8;
+    --pink: #c0398c;
     --ok: #1f9d64;
+    --accent-a: #844cad;
+    --accent-b: #2c6cae;
+    --on-accent: #ffffff;
     color-scheme: light;
   }
+  html, body {
+    background:
+      radial-gradient(60vw 60vw at 8% 6%, rgba(188, 146, 205, .55), transparent 70%),
+      radial-gradient(55vw 55vw at 98% 48%, rgba(48, 126, 192, .30), transparent 70%),
+      radial-gradient(65vw 65vw at 25% 96%, rgba(132, 76, 173, .28), transparent 70%),
+      linear-gradient(#f8f4fd, #ede6f8) fixed;
+    background-attachment: fixed;
+  }
+  .card { backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 }
 
 * { box-sizing: border-box; }
@@ -61,7 +80,7 @@ input[type=checkbox] { width: auto; accent-color: var(--lilac); }
 input[type=datetime-local] { width: auto; }
 button, .button { font: inherit; cursor: pointer; border-radius: 999px; border: 1px solid transparent; padding: 9px 18px; display: inline-flex; align-items: center; gap: 6px; }
 button:disabled { opacity: .55; cursor: default; }
-.primary { background: linear-gradient(135deg, var(--lilac), var(--pink)); color: #14152e; font-weight: 600; }
+.primary { background: linear-gradient(135deg, var(--accent-a), var(--accent-b)); color: var(--on-accent); font-weight: 600; }
 .primary:hover { text-decoration: none; filter: brightness(1.05); }
 .ghost { background: transparent; color: var(--ink); border-color: var(--line); }
 .ghost:hover { border-color: var(--lilac); text-decoration: none; }

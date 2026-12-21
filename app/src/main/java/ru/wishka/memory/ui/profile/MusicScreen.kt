@@ -262,9 +262,9 @@ private fun TrackRow(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))),
+                    .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
                 contentAlignment = Alignment.Center,
-            ) { Glyph(if (playing) LineIcon.Pause else LineIcon.Play, Palette.Ink, size = 20.dp) }
+            ) { Glyph(if (playing) LineIcon.Pause else LineIcon.Play, Palette.OnAccent, size = 20.dp) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(track.title, style = MaterialTheme.typography.titleMedium, color = if (playing) Palette.Lilac else Palette.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)

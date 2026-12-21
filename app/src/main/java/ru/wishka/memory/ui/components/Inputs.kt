@@ -64,11 +64,11 @@ fun GlowButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
         modifier = modifier
             .alpha(if (enabled) 1f else 0.4f)
             .clip(RoundedCornerShape(50))
-            .background(Brush.horizontalGradient(listOf(Palette.Orchid, Palette.Ocean)))
+            .background(Brush.horizontalGradient(listOf(Palette.AccentA, Palette.AccentB)))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
-        Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.Ink)
+        Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.OnAccent)
     }
 }
 

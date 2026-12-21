@@ -217,12 +217,12 @@ struct CommentsSheet: View {
                 text = ""
                 replyTo = nil
             } label: {
-                Glyph(kind: .send, color: canSend ? Palette.ink : Palette.mist)
+                Glyph(kind: .send, color: canSend ? Palette.onAccent : Palette.mist)
                     .frame(width: 46, height: 46)
                     .background(
                         Circle().fill(
                             canSend
-                                ? LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                ? LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)
                                 : LinearGradient(colors: [Palette.plum, Palette.plum], startPoint: .top, endPoint: .bottom)
                         )
                     )

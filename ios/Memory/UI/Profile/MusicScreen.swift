@@ -205,8 +205,8 @@ private struct TrackLine: View {
                     HStack(spacing: 12) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            Glyph(kind: playing ? .pause : .play, color: Palette.ink, size: 20)
+                                .fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            Glyph(kind: playing ? .pause : .play, color: Palette.onAccent, size: 20)
                         }
                         .frame(width: 42, height: 42)
                         VStack(alignment: .leading, spacing: 2) {
@@ -304,9 +304,9 @@ private struct MiniPlayer: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(LineIcon.back.label)
                 Button(action: onToggle) {
-                    Glyph(kind: playing ? .pause : .play, color: Palette.ink, size: 22)
+                    Glyph(kind: playing ? .pause : .play, color: Palette.onAccent, size: 22)
                         .frame(width: 42, height: 42)
-                        .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                        .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(playing ? LineIcon.pause.label : LineIcon.play.label)

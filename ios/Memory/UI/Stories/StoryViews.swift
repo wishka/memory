@@ -135,9 +135,9 @@ private struct RingItem: View {
                 if plus {
                     Text("+")
                         .font(.custom(Fonts.interSemiBold, size: 14))
-                        .foregroundStyle(Palette.ink)
+                        .foregroundStyle(Palette.onAccent)
                         .frame(width: 20, height: 20)
-                        .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                        .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
                 }
             }
             Text(title)

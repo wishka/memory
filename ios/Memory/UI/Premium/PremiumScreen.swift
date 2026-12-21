@@ -60,9 +60,9 @@ private struct PremiumStar: View {
     var body: some View {
         Text("✦")
             .font(.system(size: size * 0.48))
-            .foregroundStyle(Palette.ink)
+            .foregroundStyle(Palette.onAccent)
             .frame(width: size, height: size)
-            .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.sky], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.sky], startPoint: .topLeading, endPoint: .bottomTrailing)))
     }
 }
 

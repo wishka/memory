@@ -140,7 +140,7 @@ struct PollEditorSheet: View {
                         .buttonStyle(.plain)
                     }
                     Toggle(isOn: $multiple) { Text(t("Можно выбрать несколько")).textStyle(.body) }
-                        .tint(Palette.orchid)
+                        .tint(Palette.accentA)
                         .padding(.vertical, 4)
                 }
             }

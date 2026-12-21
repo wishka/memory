@@ -295,9 +295,9 @@ private fun TopicCard(
                             Modifier
                                 .size(22.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))),
+                                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
                             contentAlignment = Alignment.Center,
-                        ) { Text("${i + 1}", fontSize = 11.sp, color = Palette.Ink) }
+                        ) { Text("${i + 1}", fontSize = 11.sp, color = Palette.OnAccent) }
                         Spacer(Modifier.width(10.dp))
                         Text(step.text, style = MaterialTheme.typography.bodyMedium, color = Palette.Ink, modifier = Modifier.weight(1f))
                     }

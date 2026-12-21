@@ -73,7 +73,7 @@ fun CheckInBadge(checkIn: CheckIn, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))),
+                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
             contentAlignment = Alignment.Center,
         ) { Text(checkIn.emoji, fontSize = 24.sp) }
         Spacer(Modifier.width(12.dp))

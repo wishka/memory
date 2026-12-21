@@ -297,9 +297,9 @@ private fun CreateTile(icon: LineIcon, title: String, hint: String, modifier: Mo
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))),
+                    .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
                 contentAlignment = Alignment.Center,
-            ) { Glyph(icon, Palette.Ink, size = 22.dp) }
+            ) { Glyph(icon, Palette.OnAccent, size = 22.dp) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
                 if (locked) {

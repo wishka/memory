@@ -206,9 +206,9 @@ struct VoiceBubble: View {
         let url = MediaFiles.url(attachment)
         HStack(spacing: 10) {
             Button { player.toggle(url) } label: {
-                Glyph(kind: player.playing ? .pause : .play, color: Palette.ink, size: 18)
+                Glyph(kind: player.playing ? .pause : .play, color: Palette.onAccent, size: 18)
                     .frame(width: 40, height: 40)
-                    .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(player.playing ? t("Пауза") : t("Слушать"))
@@ -257,9 +257,9 @@ struct RecordingBar: View {
             .frame(height: 50)
             .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
             Button(action: onSend) {
-                Glyph(kind: .send, color: Palette.ink)
+                Glyph(kind: .send, color: Palette.onAccent)
                     .frame(width: 50, height: 50)
-                    .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(t("Отправить"))

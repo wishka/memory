@@ -61,10 +61,10 @@ struct BottomBar: View {
                     if tab == .chats && unread > 0 {
                         Text("\(unread)")
                             .font(.custom(Fonts.interMedium, size: 10))
-                            .foregroundStyle(Palette.ink)
+                            .foregroundStyle(Palette.onAccent)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(LinearGradient(colors: [Palette.orchid, Palette.sky], startPoint: .leading, endPoint: .trailing)))
+                            .background(Capsule().fill(LinearGradient(colors: [Palette.accentA, Palette.sky], startPoint: .leading, endPoint: .trailing)))
                             .offset(x: 13, y: -11)
                     }
                 }

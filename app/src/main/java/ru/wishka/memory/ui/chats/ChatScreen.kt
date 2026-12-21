@@ -406,7 +406,7 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, chats: List<Chat>, blocked: Boolean
                     .clip(CircleShape)
                     .background(
                         if (!canSend) Brush.linearGradient(listOf(Palette.Violet, Palette.Plum))
-                        else Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))
+                        else Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))
                     )
                     .clickable {
                         if (canSend) {
@@ -421,7 +421,7 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, chats: List<Chat>, blocked: Boolean
                         }
                     },
                 contentAlignment = Alignment.Center,
-            ) { Glyph(if (canSend) LineIcon.Send else LineIcon.Mic, Palette.Ink) }
+            ) { Glyph(if (canSend) LineIcon.Send else LineIcon.Mic, if (canSend) Palette.OnAccent else Palette.Ink) }
         }
     }
 

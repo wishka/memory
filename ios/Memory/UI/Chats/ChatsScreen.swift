@@ -210,13 +210,13 @@ private struct ChatRow: View {
                         Spacer()
                         if chat.unread > 0 {
                             Text("\(chat.unread)")
-                                .textStyle(.labelLarge)
+                                .textStyle(.labelLarge, chat.muted ? Palette.ink : Palette.onAccent)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
                                 // Без звука — счётчик приглушённый
                                 .background(Capsule().fill(chat.muted
                                     ? LinearGradient(colors: [Palette.plum, Palette.plum], startPoint: .leading, endPoint: .trailing)
-                                    : LinearGradient(colors: [Palette.orchid, Palette.sky], startPoint: .leading, endPoint: .trailing)))
+                                    : LinearGradient(colors: [Palette.accentA, Palette.sky], startPoint: .leading, endPoint: .trailing)))
                         }
                     }
                 }

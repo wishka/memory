@@ -184,10 +184,10 @@ fun MusicPicker(
                             modifier = Modifier
                                 .size(46.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean)))
+                                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB)))
                                 .clickable { submitted = query.trim() },
                             contentAlignment = Alignment.Center,
-                        ) { Glyph(LineIcon.Search, Palette.Ink, size = 20.dp, description = LineIcon.Search.label) }
+                        ) { Glyph(LineIcon.Search, Palette.OnAccent, size = 20.dp, description = LineIcon.Search.label) }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Chip(t("Популярное"), active = genre == null) { genre = null }
@@ -294,13 +294,13 @@ private fun PickerRow(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean)))
+                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB)))
                 .clickable(onClick = onChoose)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (busy) CircularProgressIndicator(color = Palette.Ink, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-            else Text(t("ВЫБРАТЬ"), style = MaterialTheme.typography.labelSmall, color = Palette.Ink)
+            if (busy) CircularProgressIndicator(color = Palette.OnAccent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+            else Text(t("ВЫБРАТЬ"), style = MaterialTheme.typography.labelSmall, color = Palette.OnAccent)
         }
     }
 }

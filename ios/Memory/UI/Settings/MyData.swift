@@ -62,7 +62,7 @@ struct MyDataCard: View {
                         }
                     }
                 }
-                .tint(Palette.orchid)
+                .tint(Palette.accentA)
                 GlowButton(
                     title: busy ? t("Собираем архив…") : t("Скачать мои данные"),
                     enabled: !busy,

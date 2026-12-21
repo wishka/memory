@@ -200,11 +200,11 @@ private fun ChatRow(chat: Chat, blocked: Boolean, vm: AppViewModel, onClick: () 
                             // Без звука — счётчик приглушённый
                             .background(
                                 if (chat.muted) Brush.linearGradient(listOf(Palette.Plum, Palette.Plum))
-                                else Brush.linearGradient(listOf(Palette.Orchid, Palette.Sky))
+                                else Brush.linearGradient(listOf(Palette.AccentA, Palette.Sky))
                             )
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        Text("${chat.unread}", style = MaterialTheme.typography.labelLarge, color = Palette.Ink)
+                        Text("${chat.unread}", style = MaterialTheme.typography.labelLarge, color = Palette.OnAccent)
                     }
                 }
             }

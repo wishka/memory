@@ -54,13 +54,13 @@ struct GlowButton: View {
     var body: some View {
         Button(action: action) {
             Text(title.uppercased())
-                .textStyle(.label)
+                .textStyle(.label, Palette.onAccent)
                 .lineLimit(1)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
                 .frame(maxWidth: fullWidth ? .infinity : nil)
                 .background(
-                    Capsule().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .leading, endPoint: .trailing))
+                    Capsule().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .leading, endPoint: .trailing))
                 )
                 .opacity(enabled ? 1 : 0.4)
         }

@@ -110,9 +110,9 @@ fun PremiumProfileCard(vm: AppViewModel, state: UiState) {
                 Modifier
                     .size(46.dp)
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Sky))),
+                    .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.Sky))),
                 contentAlignment = Alignment.Center,
-            ) { Text("✦", fontSize = 22.sp, color = Palette.Ink) }
+            ) { Text("✦", fontSize = 22.sp, color = Palette.OnAccent) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -341,9 +341,9 @@ fun PaywallSheet(vm: AppViewModel, state: UiState, feature: PremiumFeature) {
                 Modifier
                     .size(56.dp)
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Sky))),
+                    .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.Sky))),
                 contentAlignment = Alignment.Center,
-            ) { Text("✦", fontSize = 26.sp, color = Palette.Ink) }
+            ) { Text("✦", fontSize = 26.sp, color = Palette.OnAccent) }
             PlusBadge(feature)
             Text(feature.title, style = MaterialTheme.typography.titleLarge, color = Palette.Ink)
             Text(feature.what, style = MaterialTheme.typography.bodyMedium, color = Palette.Mist)

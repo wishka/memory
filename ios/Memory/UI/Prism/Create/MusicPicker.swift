@@ -113,9 +113,9 @@ struct MusicPicker: View {
                     .onSubmit { submitted = query.trimmingCharacters(in: .whitespaces) }
                     .submitLabel(.search)
                 Button { submitted = query.trimmingCharacters(in: .whitespaces) } label: {
-                    Glyph(kind: .search, color: Palette.ink, size: 20)
+                    Glyph(kind: .search, color: Palette.onAccent, size: 20)
                         .frame(width: 46, height: 46)
-                        .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                        .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(LineIcon.search.label)
@@ -196,10 +196,10 @@ struct MusicPicker: View {
                 } else {
                     Button(action: onChoose) {
                         Text(t("ВЫБРАТЬ"))
-                            .textStyle(.labelLarge, Palette.ink)
+                            .textStyle(.labelLarge, Palette.onAccent)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(Capsule().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                            .background(Capsule().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
                     }
                     .buttonStyle(.plain)
                     .disabled(saving != nil)
