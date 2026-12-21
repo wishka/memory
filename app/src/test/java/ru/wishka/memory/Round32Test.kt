@@ -15,6 +15,7 @@ import ru.wishka.memory.data.StateStore
 import ru.wishka.memory.data.StickerGesture
 import ru.wishka.memory.data.net.Net
 import ru.wishka.memory.data.net.OpKind
+import ru.wishka.memory.ui.AppViewModel
 import kotlin.math.abs
 
 /**
