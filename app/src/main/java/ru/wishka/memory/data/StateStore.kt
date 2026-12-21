@@ -560,12 +560,14 @@ class StateStore(private val context: Context) {
             .put("minutesAgo", c.minutesAgo).put("createdAt", c.createdAt)
             .put("likes", c.likes).put("liked", c.liked).put("replyTo", c.replyTo)
             .put("sticker", c.sticker?.let { attachment(it) } ?: JSONObject.NULL)
+            .put("media", JSONArray(c.media.map { attachment(it) }))
 
         private fun comment(o: JSONObject) = Comment(
             o.getLong("id").also { Directory.remember(o.optJSONObject("authorInfo")) }, person(o.getInt("author")), o.getString("text"),
             o.optInt("minutesAgo"), o.optLong("createdAt"),
             likes = o.optInt("likes"), liked = o.optBoolean("liked"), replyTo = o.optString("replyTo"),
             sticker = o.optJSONObject("sticker")?.let { attachment(it) },
+            media = o.optJSONArray("media").objects().map { attachment(it) },
         )
 
         private fun post(p: Post) = JSONObject()

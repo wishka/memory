@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -86,6 +87,8 @@ fun GroupSettingsScreen(vm: AppViewModel, group: Group, contentPadding: PaddingV
     var confirm by rememberSaveable { mutableStateOf(false) }
     val changed = name != group.name || description != group.description || topic != group.topic
 
+    // Выбранное фото сначала открывается в редакторе: кадр, поворот, фильтр, цвет
+    var tuning by remember { mutableStateOf<ru.wishka.memory.data.Attachment?>(null) }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -93,8 +96,21 @@ fun GroupSettingsScreen(vm: AppViewModel, group: Group, contentPadding: PaddingV
             if (picked == null) {
                 Toast.makeText(context, t("Не удалось открыть фото (до 200 МБ)"), Toast.LENGTH_SHORT).show()
             } else {
+                tuning = picked
+            }
+        }
+    }
+    tuning?.let { picked ->
+        ru.wishka.memory.ui.components.PhotoTuneEditor(picked.path, aspect = 16f / 9f, title = t("Заставка группы")) { tuned ->
+            tuning = null
+            if (tuned == null) {
+                MediaFiles.delete(picked)
+            } else {
+                // Готовое — новый файл; выбранный оригинал больше не нужен
+                MediaFiles.delete(picked)
+                val file = java.io.File(tuned)
                 group.cover?.let { MediaFiles.delete(it) }
-                vm.setGroupCover(group.id, picked)
+                vm.setGroupCover(group.id, picked.copy(path = tuned, name = file.name, size = file.length(), mime = "image/jpeg"))
             }
         }
     }
@@ -131,12 +147,24 @@ fun GroupSettingsScreen(vm: AppViewModel, group: Group, contentPadding: PaddingV
                             .clip(RoundedCornerShape(18.dp)),
                     )
                     Row(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         GlowButton(t("Сменить заставку"), onClick = {
                             coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         })
+                        val current = group.cover
+                        if (current != null && current.kind == MediaKind.Photo && java.io.File(current.path).exists()) {
+                            GhostButton(t("Править"), onClick = {
+                                // Правим копию: заставка меняется, только когда нажмут «Готово»
+                                scope.launch {
+                                    val copy = withContext(Dispatchers.IO) {
+                                        MediaFiles.copyLocal(context, java.io.File(current.path), MediaKind.Photo, current.name.ifEmpty { "cover.jpg" }, current.mime)
+                                    }
+                                    if (copy != null) tuning = copy
+                                }
+                            })
+                        }
                         if (group.cover != null) {
                             GhostButton(t("Туманность"), onClick = {
                                 group.cover.let { MediaFiles.delete(it) }

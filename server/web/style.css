@@ -245,3 +245,14 @@ a.card:hover { text-decoration: none; border-color: var(--lilac); }
 .note-form { display: grid; gap: 8px; }
 .note-form h3 { margin: 6px 0 0; font-size: 15px; }
 .dialog { max-height: 90vh; overflow-y: auto; }
+
+/* Фото, видео и гифки в комментариях — целиком, без обрезки */
+.cmedia { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; max-width: 420px; }
+.cmedia.one { grid-template-columns: 1fr; max-width: 280px; }
+.cmedia img, .cmedia video { width: 100%; aspect-ratio: 1; object-fit: contain; background: #000; border-radius: 10px; display: block; }
+.cmedia .ph { aspect-ratio: 1; border-radius: 10px; font-size: 20px; }
+.cstrip { display: flex; gap: 8px; flex-wrap: wrap; }
+.cstrip:empty { display: none; }
+.cthumb { margin: 0 0 8px; position: relative; width: 72px; height: 72px; }
+.cthumb img, .cthumb video { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; }
+.cthumb .icon { position: absolute; top: 2px; right: 2px; background: rgba(15, 16, 36, .7); color: #fff; }

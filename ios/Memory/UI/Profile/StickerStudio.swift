@@ -262,6 +262,7 @@ private struct PreviewKey: Equatable {
     let photo: ObjectIdentifier?
     let cut: ObjectIdentifier?
     let photoParts: PhotoParts
+    let cutParts: PhotoParts
     let strokes: [DrawStroke]
     let smiley: SmileyParts
     let badge: BadgeParts
@@ -299,12 +300,23 @@ private struct StickerEditor: View {
     @State private var badge = BadgeParts()
     @State private var effect: StickerEffect
     @State private var anim: StickerAnim = .none
-    @State private var dragStart: CGPoint?
     @State private var saving = false
     @State private var failed = false
     @State private var notice: String?
     /// Картинка с эффектом для предпросмотра — считается не в главном потоке.
     @State private var effectPreview: UIImage?
+    /// Размер и место вырезанного объекта в квадрате.
+    @State private var cutParts = PhotoParts(outline: 0)
+    /// Куда вернуться, если при смене вида фото так и не выбрали.
+    @State private var backKind: StickerKind?
+    // Жест над фото: с чего начали, щипок и сдвиг
+    @State private var gestureBase: PhotoParts?
+    @State private var pinchScale: CGFloat = 1
+    @State private var pinchAt = CGPoint(x: 0.5, y: 0.5)
+    @State private var dragShift: CGSize = .zero
+    @State private var dragOrigin: CGSize = .zero
+    @State private var pinching = false
+    @State private var panning = false
 
     /// Больше кадров не нужно: дюжины хватает на живой стикер.
     private static let maxFrames = 12
@@ -334,7 +346,7 @@ private struct StickerEditor: View {
     private func base(_ frame: [DrawStroke]? = nil, live: Bool = false) -> UIImage? {
         switch kind {
         case .photo: return photo.map { StickerArt.photo($0, photoParts) }
-        case .cutout: return cut
+        case .cutout: return cut.map { StickerArt.placed($0, cutParts) }
         case .drawing:
             var all = frame ?? strokes
             if live && !current.isEmpty { all.append(DrawStroke(points: current, color: brushColor, width: brushWidth, eraser: eraser)) }
@@ -357,7 +369,7 @@ private struct StickerEditor: View {
     private var previewKey: PreviewKey {
         PreviewKey(
             kind: kind, effect: effect, photo: photo.map { ObjectIdentifier($0) }, cut: cut.map { ObjectIdentifier($0) },
-            photoParts: photoParts, strokes: strokes, smiley: smiley, badge: badge
+            photoParts: photoParts, cutParts: cutParts, strokes: strokes, smiley: smiley, badge: badge
         )
     }
 
@@ -407,6 +419,96 @@ private struct StickerEditor: View {
         refreshLive()
     }
 
+    // MARK: Жесты над фото и смена вида
+
+    /// Фото или вырезку можно двигать и увеличивать пальцами.
+    private var movable: Bool { (kind == .photo && photo != nil) || (kind == .cutout && cut != nil) }
+
+    private var moved: PhotoParts { kind == .cutout ? cutParts : photoParts }
+
+    /// Палец двигается: место и масштаб — от начала жеста, без накопления ошибки.
+    private func moveLive() {
+        if gestureBase == nil { gestureBase = moved }
+        guard let base = gestureBase else { return }
+        let cutout = kind == .cutout
+        let next = StickerGesture.apply(
+            base,
+            panX: dragShift.width - dragOrigin.width, panY: dragShift.height - dragOrigin.height,
+            zoom: pinchScale, cx: pinchAt.x, cy: pinchAt.y,
+            minZoom: cutout ? StickerGesture.cutMin : StickerGesture.photoMin,
+            maxZoom: cutout ? StickerGesture.cutMax : StickerGesture.photoMax
+        )
+        if cutout { cutParts = next } else { photoParts = next }
+    }
+
+    /// Один из жестов закончился: второй продолжается с того, что есть сейчас.
+    private func finishMove() {
+        if pinching || panning {
+            gestureBase = moved
+            pinchScale = 1
+            dragOrigin = dragShift
+        } else {
+            gestureBase = nil
+            pinchScale = 1
+            dragShift = .zero
+            dragOrigin = .zero
+        }
+    }
+
+    /// Другой вид стикера — не выходя из редактора. Фото уже выбрано —
+    /// остаётся; нет — открывается галерея (отказались — вид прежний).
+    private func switchKind(_ next: StickerKind) {
+        guard next != kind, !saving else { return }
+        if next == .cutout && !model.has(.stickerCutout) {
+            notice = t("Вырезка объекта — в Memory+")
+            return
+        }
+        let previous = kind
+        setPlaying(false)
+        kind = next
+        if next == .cutout && effect == .none { effect = .outline }
+        if previous == .cutout && next != .cutout && effect == .outline { effect = .none }
+        guard next == .photo || next == .cutout else { return }
+        if let photo {
+            if next == .cutout && cut == nil { Task { await cutOut(photo) } }
+        } else {
+            backKind = previous
+            showPicker = true
+        }
+    }
+
+    /// Новое фото — не выходя из редактора.
+    private func pickPhoto() {
+        backKind = kind
+        showPicker = true
+    }
+
+    /// Пока пальцы на фото — рисуем прямо на экране, без перерисовки картинки:
+    /// движение плавное. Отпустили — снова готовая картинка с эффектом.
+    private func liveCanvas() -> some View {
+        Canvas { ctx, size in
+            let s = size.width
+            if kind == .cutout, let cut {
+                ctx.draw(Image(uiImage: cut), in: StickerArt.placedRect(cut.size, cutParts, s))
+            } else if let photo {
+                let p = photoParts
+                let shape = Path(StickerArt.shapePath(p.shape, s, inset: s * 0.05).cgPath)
+                ctx.drawLayer { layer in
+                    layer.clip(to: shape)
+                    layer.draw(Image(uiImage: photo), in: StickerArt.photoRect(photo.size, p, s))
+                }
+                if p.outline > 0 {
+                    ctx.stroke(shape, with: .color(Color(uiColor: UIColor(rgb: p.outlineColor))), lineWidth: s * 0.018 * CGFloat(p.outline))
+                }
+                if !p.caption.isEmpty {
+                    let text = Text(p.caption).font(.system(size: s * 0.12, weight: .heavy, design: .rounded))
+                        .foregroundColor(Color(uiColor: UIColor(rgb: p.captionColor)))
+                    ctx.draw(text, at: CGPoint(x: s / 2, y: s * 0.86))
+                }
+            }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -417,6 +519,16 @@ private struct StickerEditor: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+
+            // Сменить вид, не выходя: фото и рисунок не теряются
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([StickerKind.photo, .cutout, .drawing, .smiley, .badge], id: \.self) { k in
+                        Chip(text: k.title, active: k == kind) { switchKind(k) }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
 
             previewBox
                 .padding(.horizontal, 32)
@@ -436,11 +548,17 @@ private struct StickerEditor: View {
         .onAppear { if initial == .photo || initial == .cutout { showPicker = true } }
         .photosPicker(isPresented: $showPicker, selection: $photoItem, matching: .images)
         .onChange(of: showPicker) { _, open in
-            if !open && photo == nil && photoItem == nil && (kind == .photo || kind == .cutout) {
-                // Отказались выбирать фото — закрыть редактор
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    if photo == nil && photoItem == nil { onClose() }
+            guard !open else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard photoItem == nil else { return }
+                if let back = backKind {
+                    // Передумали менять фото — остаёмся, где были
+                    backKind = nil
+                    if photo == nil && (kind == .photo || kind == .cutout) { kind = back }
+                } else if photo == nil && (kind == .photo || kind == .cutout) {
+                    // Открыли редактор «из фото» и не выбрали его — закрыть
+                    onClose()
                 }
             }
         }
@@ -450,13 +568,24 @@ private struct StickerEditor: View {
                 if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
                     let loaded = downscaled(image, maxSide: 1024)
                     photo = loaded
+                    backKind = nil
+                    // Новое фото — с середины и без увеличения
+                    photoParts.zoom = 1
+                    photoParts.dx = 0
+                    photoParts.dy = 0
+                    cutParts = PhotoParts(outline: 0)
+                    cut = nil
                     if kind == .cutout {
                         cut = nil
                         await cutOut(loaded)
                     }
-                } else if photo == nil {
+                } else if photo == nil && backKind == nil {
                     notice = t("Не удалось открыть фото")
                     onClose()
+                } else {
+                    notice = t("Не удалось открыть фото")
+                    if photo == nil, let back = backKind { kind = back }
+                    backKind = nil
                 }
                 photoItem = nil
             }
@@ -536,7 +665,9 @@ private struct StickerEditor: View {
                         // Калька: прошлый кадр просвечивает
                         Image(uiImage: StickerArt.drawing(frames[frameIx - 1])).resizable().opacity(0.28)
                     }
-                    if let image = preview() {
+                    if gestureBase != nil && movable {
+                        liveCanvas()
+                    } else if let image = preview() {
                         Image(uiImage: image).resizable().interpolation(.high)
                     }
                 }
@@ -552,29 +683,60 @@ private struct StickerEditor: View {
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Palette.line, lineWidth: 1))
             .contentShape(Rectangle())
+            .overlay(alignment: .bottomTrailing) {
+                // Другое фото — прямо из предпросмотра, не выходя из редактора
+                if (kind == .photo || kind == .cutout) && photo != nil && !cutting {
+                    Button(action: pickPhoto) {
+                        HStack(spacing: 6) {
+                            Glyph(kind: .image, color: Palette.ink, size: 14)
+                            Text(t("Другое фото")).textStyle(.label, Palette.ink)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .glass(Capsule(), strong: true)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(10)
+                }
+            }
             .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard !playing else { return }
-                        let pt = CGPoint(x: value.location.x / side, y: value.location.y / side)
-                        switch kind {
-                        case .drawing: current.append(pt)
-                        case .photo:
-                            let start = dragStart ?? CGPoint(x: photoParts.dx, y: photoParts.dy)
-                            if dragStart == nil { dragStart = start }
-                            photoParts.dx = min(1, max(-1, start.x + value.translation.width / side))
-                            photoParts.dy = min(1, max(-1, start.y + value.translation.height / side))
-                        default: break
+                SimultaneousGesture(
+                    MagnifyGesture()
+                        .onChanged { value in
+                            guard !playing, movable else { return }
+                            pinching = true
+                            pinchScale = value.magnification
+                            pinchAt = CGPoint(x: value.startLocation.x / side, y: value.startLocation.y / side)
+                            moveLive()
                         }
-                    }
-                    .onEnded { _ in
-                        // Линия — в кадр, открытый в момент отпускания пальца (состояние читается сейчас, не из прошлого)
-                        if kind == .drawing, !current.isEmpty, frames.indices.contains(frameIx) {
-                            frames[frameIx].append(DrawStroke(points: current, color: brushColor, width: brushWidth, eraser: eraser))
-                            current = []
+                        .onEnded { _ in
+                            guard pinching else { return }
+                            pinching = false
+                            finishMove()
+                        },
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard !playing else { return }
+                            if kind == .drawing {
+                                current.append(CGPoint(x: value.location.x / side, y: value.location.y / side))
+                            } else if movable {
+                                panning = true
+                                dragShift = CGSize(width: value.translation.width / side, height: value.translation.height / side)
+                                moveLive()
+                            }
                         }
-                        dragStart = nil
-                    }
+                        .onEnded { _ in
+                            // Линия — в кадр, открытый в момент отпускания пальца (состояние читается сейчас, не из прошлого)
+                            if kind == .drawing, !current.isEmpty, frames.indices.contains(frameIx) {
+                                frames[frameIx].append(DrawStroke(points: current, color: brushColor, width: brushWidth, eraser: eraser))
+                                current = []
+                            }
+                            if panning {
+                                panning = false
+                                finishMove()
+                            }
+                        }
+                )
             )
         }
         .aspectRatio(1, contentMode: .fit)
@@ -586,8 +748,8 @@ private struct StickerEditor: View {
         case .photo:
             label(t("Форма"))
             choices(StickerShape.allCases, photoParts.shape, title: \.title) { photoParts.shape = $0 }
-            label(t("Масштаб — сдвигайте фото пальцем"))
-            Slider(value: $photoParts.zoom, in: 1...3).tint(Palette.lilac)
+            label(t("Масштаб — двигайте фото пальцем, двумя пальцами — увеличить"))
+            Slider(value: $photoParts.zoom, in: StickerGesture.photoMin...StickerGesture.photoMax).tint(Palette.lilac)
             label(t("Обводка"))
             choices([0, 1, 2, 3], photoParts.outline, title: { [t("Нет"), t("Тонкая"), t("Средняя"), t("Толстая")][$0] }) { photoParts.outline = $0 }
             if photoParts.outline > 0 { colorRow(stickerColors, photoParts.outlineColor) { photoParts.outlineColor = $0 } }
@@ -595,12 +757,12 @@ private struct StickerEditor: View {
             GlassField(placeholder: t("Например, «Ура!»"), text: $photoParts.caption, limit: 24, singleLine: true)
                 .glass(radius: 16)
             if !photoParts.caption.isEmpty { colorRow(stickerColors, photoParts.captionColor) { photoParts.captionColor = $0 } }
-            GhostButton(title: t("Другое фото")) { showPicker = true }
         case .cutout:
-            Text(t("Объект с фото вырезается сам — человек, питомец, предмет. Добавьте контур или блеск и движение ниже."))
+            Text(t("Объект с фото вырезается сам — человек, питомец, предмет. Двигайте его пальцем, двумя пальцами — увеличить или уменьшить. Добавьте контур или блеск и движение ниже."))
                 .textStyle(.bodySmall, Palette.mist)
                 .fixedSize(horizontal: false, vertical: true)
-            GhostButton(title: t("Другое фото")) { showPicker = true }
+            label(t("Размер"))
+            Slider(value: $cutParts.zoom, in: StickerGesture.cutMin...StickerGesture.cutMax).tint(Palette.lilac)
         case .drawing:
             frameControls
             HStack(spacing: 8) {

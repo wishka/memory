@@ -2263,4 +2263,13 @@ let english: [String: String] = [
     "Этот язык телефон пока не распознаёт": "The phone can't recognize this language yet",
     "Этот язык телефон пока не распознаёт без интернета": "The phone can't recognize this language offline yet",
     "Язык распознавания скачивается — попробуйте через пару минут": "The recognition language is downloading — try again in a couple of minutes",
+    "В комментарий — до %s фото или видео": "Up to %s photos or videos per comment",
+    "Вырезка объекта — в Memory+": "Object cutout is part of Memory+",
+    "Двигайте фото пальцем, двумя пальцами — увеличить": "Drag the photo with a finger, pinch with two to zoom",
+    "Заставка группы": "Group cover",
+    "Кадр: двигайте фото пальцем, двумя пальцами — увеличить": "Frame: drag the photo with a finger, pinch with two to zoom",
+    "Комментарий не отправлен: фото или видео не нашлось.": "Comment not sent: the photo or video wasn't found.",
+    "Масштаб — двигайте фото пальцем, двумя пальцами — увеличить": "Zoom — drag the photo with a finger, pinch with two to zoom",
+    "Объект с фото вырезается сам — человек, питомец, предмет. Двигайте его пальцем, двумя пальцами — увеличить или уменьшить. Добавьте контур или блеск и движение ниже.": "The object is cut out of the photo automatically — a person, pet or thing. Drag it with a finger, pinch with two to resize. Add an outline or glow and motion below.",
+    "Фото, видео или GIF": "Photo, video or GIF",
 ]

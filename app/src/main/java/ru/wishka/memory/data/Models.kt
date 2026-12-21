@@ -100,6 +100,8 @@ data class Comment(
     val replyTo: String = "",
     /** Стикер вместо текста или вместе с ним. */
     val sticker: Attachment? = null,
+    /** Фото, видео и гифки (до четырёх). */
+    val media: List<Attachment> = emptyList(),
 )
 
 /**

@@ -62,6 +62,7 @@ class Core(
         private val LOGIN = Regex("^[a-z0-9._]{3,32}$")
         const val STORY_TTL = 24 * 60 * 60_000L
         const val MAX_COMMENT = 1000
+        const val MAX_COMMENT_MEDIA = 4
         /** «Вместе с» в чек-ине: сколько друзей можно отметить. */
         const val MAX_WITH = 5
         /** Длина резервного кода двухфакторного входа без дефиса: «abcd-efgh». */
@@ -422,6 +423,8 @@ class Core(
                 // Удалить может автор комментария, автор записи и владелец сообщества
                 val owner = post?.community?.takeIf { it != 0 }?.let(store::community)?.owner
                 if (c.author != me && post?.author != me && owner != me) return error(403, "Не ваш комментарий")
+                // Файлы комментария (фото, видео, стикер) — вместе с ним
+                purgeMedia(c.body)
                 store.deleteComment(c.id)
                 empty()
             }
@@ -1865,14 +1868,24 @@ class Core(
             val m = cleanMedia(me, JSONArray().put(s), 1) ?: return error(422, "Загрузка не закончена")
             m.optJSONObject(0)
         }
-        if (text.isEmpty() && sticker == null) return error(400, "Пустой комментарий")
+        // Фото, видео и гифки — до четырёх, только свои законченные загрузки
+        // (или встроенные гифки без загрузки); только фото и видео
+        val media = cleanMedia(me, body.optJSONArray("media"), MAX_COMMENT_MEDIA) ?: return error(422, "Загрузка не закончена")
+        for (i in 0 until media.length()) {
+            val kind = media.optJSONObject(i)?.optString("kind")
+            if (kind != "Photo" && kind != "Video") return error(400, "В комментарий — только фото, видео и гифки")
+            media.optJSONObject(i)?.remove("sticker")
+        }
+        if (text.isEmpty() && sticker == null && media.length() == 0) return error(400, "Пустой комментарий")
         val clean = JSONObject().put("text", text).put("replyTo", body.optString("replyTo").take(60))
         if (sticker != null) clean.put("sticker", sticker)
+        if (media.length() > 0) clean.put("media", media)
         val row = store.createComment(post.id, me, clock(), clean.toString())
         val out = commentJson(row, false)
         if (post.author != me) {
             event(post.author, JSONObject().put("type", "comment").put("post", post.id).put("comment", out))
-            notify(post.author, me, mapOf("type" to "comment", "postId" to post.id.toString(), "body" to text.take(120)))
+            val preview = text.ifEmpty { if (media.length() > 0) "📷" else "🙂" }
+            notify(post.author, me, mapOf("type" to "comment", "postId" to post.id.toString(), "body" to preview.take(120)))
         }
         return json(out, 201)
     }

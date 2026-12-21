@@ -15,6 +15,8 @@ struct GroupSettingsScreen: View {
     @State private var saved = false
     @State private var confirm = false
     @State private var coverItem: PhotosPickerItem?
+    /// Выбранное фото — сначала в редактор: кадр 16 : 9, поворот, фильтр, цвет.
+    @State private var tuning: TuneSource?
 
     init(model: AppModel, group: MemoryGroup) {
         self.model = model
@@ -45,13 +47,18 @@ struct GroupSettingsScreen: View {
                             .frame(maxWidth: .infinity)
                             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .padding(.horizontal, 16)
-                        HStack(spacing: 10) {
+                        FlowLayout(spacing: 10) {
                             PhotosPicker(selection: $coverItem, matching: .images) {
                                 Text(t("Сменить заставку").uppercased())
                                     .textStyle(.label)
                                     .padding(.horizontal, 20)
                                     .padding(.vertical, 10)
                                     .background(Capsule().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .leading, endPoint: .trailing)))
+                            }
+                            if let cover = group.cover, cover.kind == .photo {
+                                GhostButton(title: t("Править")) {
+                                    if let image = UIImage(contentsOfFile: MediaFiles.url(cover).path) { tuning = TuneSource(image: image) }
+                                }
                             }
                             if let cover = group.cover {
                                 GhostButton(title: t("Туманность")) {
@@ -171,7 +178,14 @@ struct GroupSettingsScreen: View {
             coverItem = nil
             Task {
                 guard let data = try? await item.loadTransferable(type: Data.self),
-                      let picked = MediaFiles.save(data, kind: .photo, ext: "jpg") else { return }
+                      let image = UIImage(data: data) else { return }
+                tuning = TuneSource(image: image)
+            }
+        }
+        .fullScreenCover(item: $tuning) { source in
+            PhotoTuneEditor(image: source.image, aspect: 16 / 9, title: t("Заставка группы")) { picked in
+                tuning = nil
+                guard let picked else { return }
                 if let old = group.cover { MediaFiles.delete(old) }
                 model.setGroupCover(group.id, picked)
             }

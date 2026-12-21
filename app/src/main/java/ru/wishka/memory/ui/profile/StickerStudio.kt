@@ -14,7 +14,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +60,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -85,6 +91,7 @@ import ru.wishka.memory.data.StickerShape
 import ru.wishka.memory.data.StickerAnim
 import ru.wishka.memory.data.StickerEffect
 import ru.wishka.memory.data.StickerFx
+import ru.wishka.memory.data.StickerGesture
 import ru.wishka.memory.data.StickerPack
 import ru.wishka.memory.data.SubjectCutout
 import ru.wishka.memory.data.plural
@@ -378,7 +385,13 @@ private fun StickerEditor(
     var photo by remember { mutableStateOf<Bitmap?>(null) }
     var photoParts by remember { mutableStateOf(PhotoParts()) }
     var cut by remember { mutableStateOf<Bitmap?>(null) }
+    // Вырезанный объект тоже можно двигать и увеличивать
+    var cutParts by remember { mutableStateOf(PhotoParts(outline = 0)) }
     var cutting by remember { mutableStateOf(false) }
+    // Пальцы на фото: пока двигают — показываем фото сразу на экране, без пересборки картинки
+    var gesturing by remember { mutableStateOf(false) }
+    // Способ, с которого переключились на «Из фото»/«Вырезку»: не выбрали фото — вернуться к нему
+    var backKind by remember { mutableStateOf<StickerKind?>(null) }
     var frames by remember { mutableStateOf(listOf<List<DrawStroke>>(emptyList())) }
     var frameIx by remember { mutableStateOf(0) }
     var fps by remember { mutableStateOf(6) }
@@ -413,9 +426,14 @@ private fun StickerEditor(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) {
-            if (photo == null) onClose()
+            // Фото не выбрали: пришли из другого способа — вернуться к нему, редактор не закрываем
+            val back = backKind
+            backKind = null
+            if (back != null && photo == null) kind = back
+            else if (photo == null) onClose()
             return@rememberLauncherForActivityResult
         }
+        backKind = null
         scope.launch {
             photo = withContext(Dispatchers.IO) {
                 runCatching {
@@ -428,8 +446,27 @@ private fun StickerEditor(
                 onClose()
             } else if (kind == StickerKind.Cutout) {
                 cut = null
+                cutParts = PhotoParts(outline = 0)
                 cutOut(loaded)
+            } else {
+                // Новое фото — с середины, прежний сдвиг к нему не подходит
+                photoParts = photoParts.copy(zoom = 1f, dx = 0f, dy = 0f)
             }
+        }
+    }
+    fun pickPhoto() = picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+
+    /** Сменить способ прямо в редакторе; для фото — сразу выбрать снимок (уже выбранный — пригодится). */
+    fun switchKind(next: StickerKind) {
+        if (next == kind) return
+        val from = kind
+        kind = next
+        playing = false
+        if (next == StickerKind.Cutout && effect == StickerEffect.None) effect = StickerEffect.Outline
+        if (next != StickerKind.Cutout && from == StickerKind.Cutout && effect == StickerEffect.Outline) effect = StickerEffect.None
+        when {
+            (next == StickerKind.Photo || next == StickerKind.Cutout) && photo == null -> { backKind = from; pickPhoto() }
+            next == StickerKind.Cutout && cut == null && !cutting -> photo?.let { scope.launch { cutOut(it) } }
         }
     }
     androidx.compose.runtime.LaunchedEffect(initial) {
@@ -438,7 +475,7 @@ private fun StickerEditor(
 
     fun base(frame: List<DrawStroke> = strokes, live: Boolean = false): Bitmap? = when (kind) {
         StickerKind.Photo -> photo?.let { StickerArt.photo(it, photoParts) }
-        StickerKind.Cutout -> cut
+        StickerKind.Cutout -> cut?.let { StickerArt.placed(it, cutParts) }
         StickerKind.Drawing -> StickerArt.drawing(frame + listOfNotNull(
             current.takeIf { live && it.isNotEmpty() }?.let { DrawStroke(it, brushColor, brushWidth, eraser) },
         ))
@@ -451,7 +488,7 @@ private fun StickerEditor(
     // (эффект, фото, значок) — не в главном потоке, с короткой паузой на ползунки
     val drawing = kind == StickerKind.Drawing && (current.isNotEmpty() || effect == StickerEffect.None)
     val live = if (drawing) remember(strokes, current, brushColor, brushWidth, eraser) { base(live = true)?.asImageBitmap() } else null
-    val settled by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, kind, photo, photoParts, cut, strokes, smiley, badge, effect) {
+    val settled by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, kind, photo, photoParts, cut, cutParts, strokes, smiley, badge, effect) {
         delay(30)
         value = withContext(Dispatchers.Default) { finished()?.asImageBitmap() }
     }
@@ -460,7 +497,7 @@ private fun StickerEditor(
         if (kind == StickerKind.Drawing && frameIx > 0) StickerArt.drawing(frames[frameIx - 1]).asImageBitmap() else null
     }
     val drawnFrames = frames.filter { f -> f.any { !it.eraser } }
-    val liveImages by androidx.compose.runtime.produceState<List<androidx.compose.ui.graphics.ImageBitmap>>(emptyList(), playing, frames, effect, kind, photoParts, cut, smiley, badge) {
+    val liveImages by androidx.compose.runtime.produceState<List<androidx.compose.ui.graphics.ImageBitmap>>(emptyList(), playing, frames, effect, kind, photoParts, cut, cutParts, smiley, badge) {
         value = if (!playing) emptyList() else withContext(Dispatchers.Default) {
             val list = if (kind == StickerKind.Drawing) drawnFrames.ifEmpty { listOf(strokes) } else listOf(strokes)
             list.mapNotNull { finished(it)?.asImageBitmap() }
@@ -505,6 +542,17 @@ private fun StickerEditor(
                     }
                 })
             }
+            // Способ можно сменить, не выходя: «Из фото» и «Вырезка» сразу спросят снимок
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(StickerKind.Photo, StickerKind.Cutout, StickerKind.Drawing, StickerKind.Smiley, StickerKind.Badge).forEach { k ->
+                    Chip(t(k.ru), active = k == kind) {
+                        if (k == StickerKind.Cutout && !plus) onLocked(ru.wishka.memory.data.PremiumFeature.StickerCutout) else switchKind(k)
+                    }
+                }
+            }
             // Предпросмотр на «шахматке» — так видно прозрачные места
             Box(
                 modifier = Modifier
@@ -516,11 +564,44 @@ private fun StickerEditor(
                 contentAlignment = Alignment.Center,
             ) {
                 Checker(Modifier.fillMaxSize())
+                val src = if (kind == StickerKind.Photo) photo else if (kind == StickerKind.Cutout) cut else null
                 if (playing && liveImages.isNotEmpty()) {
                     LiveFrames(liveImages, fps, anim.id, Modifier.fillMaxSize())
+                } else if (src != null && (gesturing || effect == StickerEffect.None || settled == null)) {
+                    // Фото под пальцами — рисуется прямо на экран тем же кодом, что и в файл:
+                    // двигается и увеличивается плавно, эффект догоняет, когда палец отпустят
+                    val parts = if (kind == StickerKind.Photo) photoParts else cutParts
+                    val photoKind = kind == StickerKind.Photo
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawIntoCanvas { c ->
+                            val nc = c.nativeCanvas
+                            val k = size.minDimension / StickerArt.SIZE
+                            nc.save()
+                            nc.scale(k, k)
+                            if (photoKind) StickerArt.drawPhoto(nc, src, parts) else StickerArt.drawPlaced(nc, src, parts)
+                            nc.restore()
+                        }
+                    }
                 } else {
                     onion?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), alpha = 0.28f) }
                     preview?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize()) }
+                }
+                // Сменить снимок, не выходя из редактора
+                if ((kind == StickerKind.Photo || kind == StickerKind.Cutout) && !playing) {
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Palette.Night.copy(alpha = 0.75f))
+                            .clickable(onClickLabel = t("Другое фото")) { pickPhoto() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Glyph(LineIcon.Image, Palette.Ink, size = 18.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(t("Другое фото"), style = MaterialTheme.typography.labelLarge, color = Palette.Ink)
+                    }
                 }
                 if (cutting) {
                     Text(
@@ -546,12 +627,29 @@ private fun StickerEditor(
                                         current = current + (change.position.x / size.width to change.position.y / size.height)
                                     },
                                 )
-                            } else if (kind == StickerKind.Photo) {
-                                detectDragGestures { _, drag ->
-                                    photoParts = photoParts.copy(
-                                        dx = StickerArt.clamp(photoParts.dx + drag.x / size.width, -1f, 1f),
-                                        dy = StickerArt.clamp(photoParts.dy + drag.y / size.height, -1f, 1f),
-                                    )
+                            } else if (kind == StickerKind.Photo || kind == StickerKind.Cutout) {
+                                // Один палец — сдвиг, два — ещё и щипок: увеличить или уменьшить
+                                detectTransformGestures { centroid, pan, zoom, _ ->
+                                    val w = size.width.toFloat()
+                                    val h = size.height.toFloat()
+                                    if (kind == StickerKind.Photo) {
+                                        photoParts = StickerGesture.apply(photoParts, pan.x / w, pan.y / h, zoom, centroid.x / w, centroid.y / h, StickerGesture.PHOTO_MIN, StickerGesture.PHOTO_MAX)
+                                    } else {
+                                        cutParts = StickerGesture.apply(cutParts, pan.x / w, pan.y / h, zoom, centroid.x / w, centroid.y / h, StickerGesture.CUT_MIN, StickerGesture.CUT_MAX)
+                                    }
+                                }
+                            }
+                        }
+                        .pointerInput(kind) {
+                            // Пальцы на фото или нет — чтобы, пока двигают, не пересобирать картинку с эффектом
+                            if (kind == StickerKind.Photo || kind == StickerKind.Cutout) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    gesturing = true
+                                    do {
+                                        val event = awaitPointerEvent(PointerEventPass.Final)
+                                    } while (event.changes.any { it.pressed })
+                                    gesturing = false
                                 }
                             }
                         }
@@ -572,16 +670,19 @@ private fun StickerEditor(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (kind) {
-                    StickerKind.Photo -> PhotoControls(photoParts, { photoParts = it }) {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
+                    StickerKind.Photo -> PhotoControls(photoParts, { photoParts = it }) { pickPhoto() }
                     StickerKind.Cutout -> {
                         Text(
-                            t("Объект с фото вырезается сам — человек, питомец, предмет. Добавьте контур или блеск и движение ниже."),
+                            t("Объект с фото вырезается сам — человек, питомец, предмет. Двигайте его пальцем, двумя пальцами — увеличить или уменьшить. Добавьте контур или блеск и движение ниже."),
                             style = MaterialTheme.typography.bodyMedium,
                             color = Palette.Mist,
                         )
-                        GhostButton(t("Другое фото"), onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+                        Label(t("Размер"))
+                        Slider(
+                            value = cutParts.zoom, onValueChange = { cutParts = cutParts.copy(zoom = it) },
+                            valueRange = StickerGesture.CUT_MIN..StickerGesture.CUT_MAX, colors = studioSlider(),
+                        )
+                        GhostButton(t("Другое фото"), onClick = { pickPhoto() })
                     }
                     StickerKind.Drawing -> {
                         FrameControls(
@@ -729,8 +830,8 @@ private fun studioSlider() = SliderDefaults.colors(
 private fun PhotoControls(p: PhotoParts, onChange: (PhotoParts) -> Unit, onPickAgain: () -> Unit) {
     Label(t("Форма"))
     Choices(StickerShape.entries, p.shape, { t(it.ru) }) { onChange(p.copy(shape = it)) }
-    Label(t("Масштаб — сдвигайте фото пальцем"))
-    Slider(value = p.zoom, onValueChange = { onChange(p.copy(zoom = it)) }, valueRange = 1f..3f, colors = studioSlider())
+    Label(t("Масштаб — двигайте фото пальцем, двумя пальцами — увеличить"))
+    Slider(value = p.zoom, onValueChange = { onChange(p.copy(zoom = it)) }, valueRange = StickerGesture.PHOTO_MIN..StickerGesture.PHOTO_MAX, colors = studioSlider())
     Label(t("Обводка"))
     Choices(listOf(0, 1, 2, 3), p.outline, { listOf(t("Нет"), t("Тонкая"), t("Средняя"), t("Толстая"))[it] }) { onChange(p.copy(outline = it)) }
     if (p.outline > 0) ColorRow(STICKER_COLORS, p.outlineColor) { onChange(p.copy(outlineColor = it)) }

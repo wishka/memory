@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -23,8 +24,24 @@ struct CommentsSheet: View {
     var closed: Bool = false
     /// Своя запись: переключатель «Выключить комментарии».
     var onToggleClosed: (() -> Void)? = nil
+    /// Комментарий с фото, видео или гифками; nil — только текст и стикеры (PRISM).
+    var onSendMedia: ((String, String?, [Attachment]) -> Void)? = nil
+    /// Открыть фото или видео комментария на весь экран.
+    var onOpenMedia: (Attachment) -> Void = { _ in }
+    /// Недавние гифки — во вкладке «GIF».
+    var recentGifs: [Attachment] = []
+
+    /// Сколько фото, видео и гифок — в одном комментарии (как на сервере).
+    private static let maxFiles = 4
 
     @State private var choosingSticker = false
+    @State private var choosingGif = false
+    @State private var mediaMenu = false
+    @State private var showGallery = false
+    @State private var galleryItems: [PhotosPickerItem] = []
+    @State private var loadingMedia = false
+    /// Выбранные, но ещё не отправленные фото, видео и гифки.
+    @State private var attached: [Attachment] = []
     /// Свёрнутые фильтром, которые открыли «Показать».
     @State private var revealed: Set<Int64> = []
     @State private var text = ""
@@ -34,7 +51,7 @@ struct CommentsSheet: View {
     @State private var notice: String?
     @FocusState private var focused: Bool
 
-    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -108,6 +125,27 @@ struct CommentsSheet: View {
                 replyTo = nil
             }
         }
+        .sheet(isPresented: $choosingGif) {
+            // Гифка не уходит сразу: ложится к фото, можно дописать текст
+            StickerPicker(stickers: stickers, onPick: { gif in
+                if attached.count < Self.maxFiles { attached.append(gif) } else { MediaFiles.delete(gif) }
+            }, recentGifs: recentGifs, gifs: true, startOnGifs: true)
+        }
+        .photosPicker(
+            isPresented: $showGallery, selection: $galleryItems,
+            maxSelectionCount: max(1, Self.maxFiles - attached.count), matching: .any(of: [.images, .videos])
+        )
+        .onChange(of: galleryItems) { _, items in
+            guard !items.isEmpty else { return }
+            galleryItems = []
+            loadGallery(items)
+        }
+        .glassActions($mediaMenu, actions: [
+            GlassAction(icon: .image, title: t("Фото или видео")) { showGallery = true },
+            GlassAction(icon: .gif, title: "GIF") { choosingGif = true },
+        ])
+        // Закрыли, не отправив, — свои копии файлов больше не нужны
+        .onDisappear { attached.forEach { MediaFiles.delete($0) } }
         .glassActions(item: $menu, title: { $0.author.name }, message: { String($0.text.prefix(80)) }) { c in
             actions(c)
         }
@@ -134,6 +172,17 @@ struct CommentsSheet: View {
         // «@ве…» — подсказки, кого упомянуть
         MentionSuggestions(text: $text)
             .padding(.horizontal, 12)
+        // Что уйдёт с комментарием: миниатюры с крестиком
+        if !attached.isEmpty || loadingMedia {
+            HStack(spacing: 8) {
+                PendingAttachments(items: attached) { a in
+                    attached.removeAll { $0.id == a.id }
+                    MediaFiles.delete(a)
+                }
+                if loadingMedia { ProgressView().tint(Palette.lilac).padding(.trailing, 12) }
+            }
+            .padding(.top, 8)
+        }
         HStack(alignment: .bottom, spacing: 10) {
             Button { choosingSticker = true } label: {
                 Glyph(kind: .sticker, color: Palette.lilac, size: 22)
@@ -142,11 +191,29 @@ struct CommentsSheet: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(t("Стикер"))
+            if onSendMedia != nil {
+                let room = attached.count < Self.maxFiles
+                Button { mediaMenu = true } label: {
+                    Glyph(kind: .image, color: room ? Palette.lilac : Palette.mist, size: 22)
+                        .frame(width: 46, height: 46)
+                        .glass(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!room || loadingMedia)
+                .accessibilityLabel(t("Фото, видео или GIF"))
+            }
             GlassField(placeholder: t("Комментарий"), text: $text, limit: 1000, maxLines: 4)
                 .glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .focused($focused)
             Button {
-                onSend(text, replyTo, nil)
+                if !attached.isEmpty, let onSendMedia {
+                    let files = attached
+                    // Файлы теперь у комментария — шторка их не удаляет
+                    attached = []
+                    onSendMedia(text, replyTo, files)
+                } else {
+                    onSend(text, replyTo, nil)
+                }
                 text = ""
                 replyTo = nil
             } label: {
@@ -206,6 +273,31 @@ struct CommentsSheet: View {
         return list
     }
 
+    /// Фото и видео из галереи — копии в папку вложений.
+    private func loadGallery(_ items: [PhotosPickerItem]) {
+        loadingMedia = true
+        Task { @MainActor in
+            var picked: [Attachment] = []
+            for item in items.prefix(max(0, Self.maxFiles - attached.count)) {
+                let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+                if isVideo {
+                    if let movie = try? await item.loadTransferable(type: PickedMovie.self) {
+                        if let a = MediaFiles.importFile(at: movie.url, kind: .video) { picked.append(a) }
+                        try? FileManager.default.removeItem(at: movie.url)
+                    }
+                } else if let data = try? await item.loadTransferable(type: Data.self) {
+                    let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+                    if let a = MediaFiles.save(data, kind: .photo, ext: ext) { picked.append(a) }
+                }
+            }
+            loadingMedia = false
+            if picked.count < items.count { show(tf("В комментарий — до %s фото или видео", String(Self.maxFiles))) }
+            let room = max(0, Self.maxFiles - attached.count)
+            attached.append(contentsOf: picked.prefix(room))
+            picked.dropFirst(room).forEach { MediaFiles.delete($0) }
+        }
+    }
+
     private func show(_ text: String) {
         withAnimation { notice = text }
         Task { @MainActor in
@@ -235,6 +327,9 @@ struct CommentsSheet: View {
                 if let sticker = c.sticker {
                     StickerView(attachment: sticker, size: 110)
                 }
+                if !c.media.isEmpty {
+                    CommentMediaGrid(media: c.media, onOpen: onOpenMedia).padding(.top, 4)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -259,6 +354,33 @@ struct CommentsSheet: View {
             .sensoryFeedback(.selection, trigger: c.liked)
             .accessibilityLabel(tf("Нравится: %s", c.likes))
             .accessibilityAddTraits(c.liked ? .isSelected : [])
+        }
+    }
+}
+
+/// Фото, видео и гифки комментария: одно — побольше, целиком, без обрезки;
+/// несколько — квадратики в ряд. Нажатие — на весь экран.
+private struct CommentMediaGrid: View {
+    let media: [Attachment]
+    let onOpen: (Attachment) -> Void
+
+    var body: some View {
+        if media.count == 1, let a = media.first {
+            MediaTile(attachment: a, maxPixel: 480, fit: true) { onOpen(a) }
+                .frame(width: 220, height: 220)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        } else {
+            HStack(spacing: 6) {
+                ForEach(media) { a in
+                    MediaTile(attachment: a, maxPixel: 320) { onOpen(a) }
+                        .aspectRatio(1, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                // Меньше четырёх — квадратики того же размера
+                ForEach(0..<max(0, 4 - media.count), id: \.self) { _ in
+                    Color.clear.aspectRatio(1, contentMode: .fit)
+                }
+            }
         }
     }
 }

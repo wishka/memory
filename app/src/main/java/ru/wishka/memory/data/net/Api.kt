@@ -221,9 +221,16 @@ class Api(
     /** Комментарий: ответ — он же с номером сервера. */
     suspend fun addComment(postId: Long, comment: ru.wishka.memory.data.Comment, key: String): ru.wishka.memory.data.Comment {
         val c = codec()
+        return c.commentOf(sendJson("POST", "/v1/posts/$postId/comments", commentBody(comment), key))
+    }
+
+    /** Тело нового комментария: текст, ответ кому, стикер, фото/видео/гифки. */
+    fun commentBody(comment: ru.wishka.memory.data.Comment): JSONObject {
+        val c = codec()
         val body = JSONObject().put("text", comment.text).put("replyTo", comment.replyTo)
         comment.sticker?.let { body.put("sticker", c.attachmentJson(it)) }
-        return c.commentOf(sendJson("POST", "/v1/posts/$postId/comments", body, key))
+        if (comment.media.isNotEmpty()) body.put("media", JSONArray(comment.media.map { c.attachmentJson(it) }))
+        return body
     }
 
     /** Живые истории тех, на кого подписан, и свои; второе — смотрел ли я её. */

@@ -167,6 +167,16 @@ object StickerArt {
 
     fun photo(source: Bitmap, p: PhotoParts): Bitmap {
         val (bitmap, canvas) = blank()
+        drawPhoto(canvas, source, p)
+        return bitmap
+    }
+
+    /**
+     * Стикер из фото — на любой холст размером SIZE × SIZE (холст можно
+     * заранее отмасштабировать): так тот же рисунок идёт и в файл, и прямо
+     * на экран, пока палец двигает фото, — без пересборки картинки.
+     */
+    fun drawPhoto(canvas: Canvas, source: Bitmap, p: PhotoParts) {
         val s = SIZE.toFloat()
         val inset = s * 0.05f
         val path = shapePath(p.shape, s, inset)
@@ -184,7 +194,23 @@ object StickerArt {
             canvas.drawPath(path, paint(p.outlineColor, Paint.Style.STROKE, s * 0.018f * p.outline))
         }
         caption(canvas, p.caption, p.captionColor, s * 0.9f, s * 0.12f)
+    }
+
+    /** Вырезанный объект: целиком в квадрате, затем масштаб и сдвиг (zoom, dx, dy из p). */
+    fun placed(source: Bitmap, p: PhotoParts): Bitmap {
+        val (bitmap, canvas) = blank()
+        drawPlaced(canvas, source, p)
         return bitmap
+    }
+
+    fun drawPlaced(canvas: Canvas, source: Bitmap, p: PhotoParts) {
+        val s = SIZE.toFloat()
+        val k = min(s / source.width, s / source.height) * p.zoom
+        val w = source.width * k
+        val h = source.height * k
+        val left = (s - w) / 2 + p.dx * s
+        val top = (s - h) / 2 + p.dy * s
+        canvas.drawBitmap(source, null, RectF(left, top, left + w, top + h), Paint(Paint.FILTER_BITMAP_FLAG))
     }
 
     fun drawing(strokes: List<DrawStroke>): Bitmap {
@@ -380,4 +406,27 @@ object StickerArt {
 
     /** Ограничить значение рамками — для жестов в студии. */
     fun clamp(v: Float, lo: Float, hi: Float) = min(hi, max(lo, v))
+}
+
+/**
+ * Жесты над фото стикера: сдвиг одним-двумя пальцами и щипок. Всё в долях
+ * квадрата: pan — на сколько сдвинулись пальцы, (cx, cy) — где между ними
+ * центр (0…1). Масштаб идёт вокруг пальцев — точка под ними остаётся на месте.
+ */
+object StickerGesture {
+    const val PHOTO_MIN = 1f
+    const val PHOTO_MAX = 4f
+    const val CUT_MIN = 0.3f
+    const val CUT_MAX = 3f
+
+    fun apply(p: PhotoParts, panX: Float, panY: Float, zoom: Float, cx: Float, cy: Float, minZoom: Float, maxZoom: Float): PhotoParts {
+        val z = StickerArt.clamp(p.zoom * zoom, minZoom, maxZoom)
+        val k = z / p.zoom
+        // Точка под пальцами — относительно середины квадрата
+        val px = cx - 0.5f
+        val py = cy - 0.5f
+        val dx = px + (p.dx - px) * k + panX
+        val dy = py + (p.dy - py) * k + panY
+        return p.copy(zoom = z, dx = StickerArt.clamp(dx, -1f, 1f), dy = StickerArt.clamp(dy, -1f, 1f))
+    }
 }

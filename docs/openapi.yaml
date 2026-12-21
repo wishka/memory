@@ -1008,14 +1008,21 @@ paths:
                 text: { type: string, maxLength: 1000 }
                 replyTo: { type: string, description: Имя того, кому ответ }
                 sticker: { $ref: "#/components/schemas/Attachment" }
+                media:
+                  type: array
+                  maxItems: 4
+                  description: Фото, видео и гифки — свои законченные загрузки (kind Photo или Video)
+                  items: { $ref: "#/components/schemas/Attachment" }
       responses:
         "201":
           description: Комментарий
           content: { application/json: { schema: { $ref: "#/components/schemas/Comment" } } }
+        "400": { description: Пустой комментарий или не фото/видео в media }
+        "422": { description: Загрузка не закончена или чужая }
         "403": { description: Комментарии выключены или профиль закрыт }
   /v1/comments/{commentId}:
     delete:
-      summary: Удалить (свой — всегда; под своей записью — любой)
+      summary: Удалить (свой — всегда; под своей записью — любой); его загрузки удаляются вместе с ним
       parameters:
         - { name: commentId, in: path, required: true, schema: { type: integer, format: int64 } }
       responses: { "204": { description: Удалён } }
@@ -1422,6 +1429,9 @@ components:
         text: { type: string }
         replyTo: { type: string }
         sticker: { $ref: "#/components/schemas/Attachment" }
+        media:
+          type: array
+          items: { $ref: "#/components/schemas/Attachment" }
         createdAt: { type: integer, format: int64 }
         likes: { type: integer }
         liked: { type: boolean }

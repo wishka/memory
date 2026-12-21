@@ -3296,10 +3296,11 @@ final class AppModel {
     }
 
     /// Комментарий к записи в ленте или в группе.
-    func addComment(_ postId: Int64, _ text: String, replyTo: String? = nil, sticker: Attachment? = nil) {
+    func addComment(_ postId: Int64, _ text: String, replyTo: String? = nil, sticker: Attachment? = nil, media: [Attachment] = []) {
         Telemetry.track(.commentSent)
         let trimmed = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
-        if trimmed.isEmpty && sticker == nil { return }
+        let files = Array(media.prefix(Self.maxCommentMedia))
+        if trimmed.isEmpty && sticker == nil && files.isEmpty { return }
         if let target = state.findPost(postId), target.commentsOff, target.author.id != state.me.id {
             state.notice = t("Автор выключил комментарии")
             return
@@ -3308,12 +3309,71 @@ final class AppModel {
             tooOften()
             return
         }
-        let comment = Comment(id: newId(), author: state.me, text: trimmed, createdAt: clock(), replyTo: replyTo, sticker: sticker)
+        var comment = Comment(id: newId(), author: state.me, text: trimmed, createdAt: clock(), replyTo: replyTo, sticker: sticker)
+        comment.media = files
         updatePosts(postId) { p in
             p.comments += 1
             p.commentList.append(comment)
         }
-        if isServerPost(postId) { sendComment(postId, comment) }
+        files.filter(\.isGif).forEach { rememberGif($0) }
+        guard isServerPost(postId) else { return }
+        if files.isEmpty {
+            sendComment(postId, comment)
+        } else {
+            // С файлами — через очередь: сначала загрузки, потом сам комментарий;
+            // переживёт и обрыв сети, и закрытое приложение
+            queuedComments[comment.id] = net.queueComment(postId, comment)
+            kickNet()
+        }
+    }
+
+    /// Сколько фото, видео и гифок — в одном комментарии (как на сервере).
+    static let maxCommentMedia = 4
+
+    /// Комментарии с файлами, что ещё в очереди: номер на телефоне → ключ очереди.
+    @ObservationIgnored private var queuedComments: [Int64: String] = [:]
+
+    /// В какой записи (ленты или группы) этот комментарий.
+    private func postOfComment(_ commentId: Int64) -> Int64? {
+        if let p = state.posts.first(where: { p in p.commentList.contains { $0.id == commentId } }) { return p.id }
+        for g in state.groups {
+            if let p = g.posts.first(where: { p in p.commentList.contains { $0.id == commentId } }) { return p.id }
+        }
+        return nil
+    }
+
+    /// Тот же комментарий под номером сервера.
+    private static func renumbered(_ c: Comment, _ id: Int64) -> Comment {
+        var x = Comment(id: id, author: c.author, text: c.text, minutesAgo: c.minutesAgo, createdAt: c.createdAt,
+                        likeCount: c.likeCount, likedByMe: c.likedByMe, replyTo: c.replyTo, sticker: c.sticker)
+        x.media = c.media
+        return x
+    }
+
+    /// Фото, видео и гифки комментариев с сервера — скачать и показывать копию.
+    @MainActor private func fetchCommentMedia(_ postId: Int64, _ comments: [Comment]) async {
+        let n = net
+        for c in comments where c.media.contains(where: { n.isRemote($0.fileName) }) {
+            var local: [Attachment] = []
+            for a in c.media {
+                if n.isRemote(a.fileName), let f = try? await n.fetchMedia(a.fileName, ext: AppModel.mediaExt(a)) {
+                    var x = a
+                    x.fileName = n.mediaRef(f)
+                    local.append(x)
+                } else {
+                    local.append(a)
+                }
+            }
+            let commentId = c.id
+            updatePosts(postId) { p in
+                p.commentList = p.commentList.map { x -> Comment in
+                    guard x.id == commentId else { return x }
+                    var y = x
+                    y.media = local
+                    return y
+                }
+            }
+        }
     }
 
     /// Комментарий — на сервер; ответ — тот же комментарий с номером сервера. Не ушёл — убрать.
@@ -3351,6 +3411,7 @@ final class AppModel {
                 p.comments = list.count + pending.count
             }
             self.peopleChanged()
+            await self.fetchCommentMedia(postId, list)
         }
     }
 
@@ -3368,11 +3429,18 @@ final class AppModel {
         let mineToo = post.author.id == meId
         let allowed = post.commentList.contains { $0.id == commentId && ($0.author.id == meId || mineToo) }
         if !allowed { return }
+        let removed = post.commentList.first { $0.id == commentId }
         updatePosts(postId) { p in
             p.commentList.removeAll { $0.id == commentId }
             p.comments = max(0, p.comments - 1)
         }
         if isServerPost(postId) && isServerComment(commentId) { net.queueCall("DELETE", "/v1/comments/\(commentId)") }
+        // Ещё в очереди — снять (уже ушёл — удалится на сервере, когда придёт номер)
+        if let key = queuedComments.removeValue(forKey: commentId) { net.discard(key) }
+        // Свои файлы комментария на телефоне больше не нужны
+        if let removed, removed.author.id == meId {
+            removed.media.filter { !net.isRemote($0.fileName) }.forEach { MediaFiles.delete($0) }
+        }
         kickNet()
     }
 
@@ -4336,6 +4404,9 @@ final class AppModel {
             updatePosts(postId) { p in
                 p.comments += 1
                 p.commentList.append(c)
+            }
+            if !c.media.isEmpty {
+                Task { @MainActor [weak self] in await self?.fetchCommentMedia(postId, [c]) }
             }
         }
         peopleChanged()
@@ -5385,8 +5456,8 @@ final class AppModel {
             case .createPost: clearOutboxKey(op.key)
             case .createGroupPost: clearGroupPostKey(op.key)
             case .sendMessage: markSent(op, answer: item.answer)
-            // Номер сервера у записи, истории и PRISM — в adoptServerIds ниже
-            case .createStory, .createPrism, .saveCommunity, .like, .unlike, .call: break
+            // Номер сервера у записи, истории, PRISM и комментария — в adoptServerIds ниже
+            case .createStory, .createPrism, .createComment, .saveCommunity, .like, .unlike, .call: break
             }
         }
         for job in r.uploads where job.state == .done {
@@ -5405,6 +5476,9 @@ final class AppModel {
                 state.netNotice = t("Запись не отправлена: файл не нашёлся. Она осталась только на этом телефоне.")
             case .createPrism:
                 state.netNotice = t("PRISM не отправлен: видео не нашлось. Он остался только на этом телефоне.")
+            case .createComment:
+                queuedComments.removeValue(forKey: op.target)
+                state.netNotice = t("Комментарий не отправлен: фото или видео не нашлось.")
             case .createStory, .saveCommunity, .like, .unlike, .call: break
             }
         }
@@ -5453,6 +5527,16 @@ final class AppModel {
             case .createGroupPost: groupPosts[item.localId] = item.serverId
             case .createPrism: prisms[item.localId] = item.serverId
             case .sendMessage: personalSent[item.localId] = item.serverId
+            case .createComment:
+                // Комментарий с файлами, ушедший через очередь, — с номером сервера
+                queuedComments.removeValue(forKey: item.localId)
+                if let postId = postOfComment(item.localId) {
+                    let (local, server) = (item.localId, item.serverId)
+                    updatePosts(postId) { p in
+                        var seen = Set<Int64>()
+                        p.commentList = p.commentList.map { $0.id == local ? Self.renumbered($0, server) : $0 }.filter { seen.insert($0.id).inserted }
+                    }
+                }
             default: break
             }
         }
