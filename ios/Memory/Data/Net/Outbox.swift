@@ -12,6 +12,8 @@ enum OpKind: String {
     case createGroupPost = "group-post"
     /// PRISM: payload — Prism в JSON (ApiCodec.prismJson); видео и обложка — после загрузки.
     case createPrism = "prism"
+    /// Комментарий с фото или видео: payload — {post, comment}; target — номер комментария на телефоне.
+    case createComment = "comment"
     /// Своё сообщество целиком (PATCH): payload — группа в JSON; target — её номер.
     case saveCommunity = "community"
     /// Любой запрос: группы, «прочитано», профиль. payload — {method, path, body, coalesce}.

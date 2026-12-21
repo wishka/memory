@@ -13,6 +13,8 @@ enum class OpKind(val id: String) {
     CreateGroupPost("group-post"),
     /** PRISM: payload — Prism в JSON; видео и обложка — после загрузки. */
     CreatePrism("prism"),
+    /** Комментарий с фото или видео: payload — {post, comment}; target — номер комментария на телефоне. */
+    CreateComment("comment"),
     /** Своё сообщество целиком (PATCH): payload — Group в JSON; target — его номер. */
     SaveCommunity("community"),
     /** Любой запрос: группы, «прочитано», профиль. payload — {method, path, body, coalesce}. */

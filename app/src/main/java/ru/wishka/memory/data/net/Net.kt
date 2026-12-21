@@ -193,6 +193,15 @@ class Net(
         return key
     }
 
+    /** Комментарий с фото, видео или гифкой: файлы — в загрузки, комментарий — следом. */
+    fun queueComment(postId: Long, comment: ru.wishka.memory.data.Comment): String {
+        val key = newKey()
+        queueMedia(key, comment.media)
+        val payload = JSONObject().put("post", postId).put("comment", codec().commentJson(comment))
+        outbox.enqueue(OutboxOp(key, OpKind.CreateComment, comment.id, payload.toString()))
+        return key
+    }
+
     fun queueLike(postId: Long, liked: Boolean) {
         outbox.enqueue(OutboxOp(newKey(), if (liked) OpKind.Like else OpKind.Unlike, postId))
     }
@@ -268,6 +277,11 @@ class Net(
                 prism.cover?.let { body.put("cover", c.attachmentJson(withRemote(listOf(it), remote).first())) }
                 api.send("POST", "/v1/prisms", body, op.key)
             }
+            OpKind.CreateComment -> {
+                val p = JSONObject(op.payload)
+                val comment = c.commentOf(p.getJSONObject("comment"))
+                api.send("POST", "/v1/posts/${p.getLong("post")}/comments", api.commentBody(comment.copy(media = withRemote(comment.media, remote))), op.key)
+            }
             OpKind.SaveCommunity -> {
                 val g = c.groupOf(JSONObject(op.payload))
                 // Путь на сервере: только что загружено, уже было там — или фото не отправляем
@@ -334,7 +348,7 @@ class Net(
             runCatching { cache.put(SENT + op.key, o.toString(), clock()) }
             return
         }
-        if (op.kind != OpKind.CreatePost && op.kind != OpKind.CreateStory && op.kind != OpKind.CreateGroupPost && op.kind != OpKind.CreatePrism) return
+        if (op.kind != OpKind.CreatePost && op.kind != OpKind.CreateStory && op.kind != OpKind.CreateGroupPost && op.kind != OpKind.CreatePrism && op.kind != OpKind.CreateComment) return
         val id = answer?.optLong("id") ?: return
         if (id <= 0) return
         val o = JSONObject().put("kind", op.kind.id).put("local", op.target).put("server", id).put("key", op.key)
@@ -359,6 +373,7 @@ class Net(
             val path = when (d.kind) {
                 OpKind.CreateStory -> "/v1/stories/${d.serverId}"
                 OpKind.SendMessage -> "/v1/chats/self/messages/${d.serverId}"
+                OpKind.CreateComment -> "/v1/comments/${d.serverId}"
                 else -> "/v1/posts/${d.serverId}"
             }
             queueCall("DELETE", path)

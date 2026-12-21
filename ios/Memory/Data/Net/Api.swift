@@ -261,13 +261,20 @@ final class Api {
     /// Комментарий: ответ — он же с номером сервера.
     func addComment(_ postId: Int64, _ comment: Comment, key: String) async throws -> Comment {
         let c = codec()
+        let o = try await sendJson("POST", "/v1/posts/\(postId)/comments", commentBody(comment), key: key)
+        guard let saved = c.commentOf(o) else { throw NetError(.badData, message: "Не комментарий") }
+        return saved
+    }
+
+    /// Тело нового комментария: текст, ответ кому, стикер, фото/видео/гифки.
+    func commentBody(_ comment: Comment) -> JSONObject {
+        let c = codec()
         var body: JSONObject = [:]
         body["text"] = comment.text
         body["replyTo"] = comment.replyTo ?? ""
         if let sticker = comment.sticker { body["sticker"] = c.attachmentJson(sticker) }
-        let o = try await sendJson("POST", "/v1/posts/\(postId)/comments", body, key: key)
-        guard let saved = c.commentOf(o) else { throw NetError(.badData, message: "Не комментарий") }
-        return saved
+        if !comment.media.isEmpty { body["media"] = comment.media.map { c.attachmentJson($0) } }
+        return body
     }
 
     /// Живые истории тех, на кого подписан, и свои; seen — смотрел ли я её.
@@ -858,6 +865,7 @@ struct ApiCodec {
         o["liked"] = c.liked
         if let replyTo = c.replyTo { o["replyTo"] = replyTo }
         o["sticker"] = c.sticker.map { attachmentJson($0) as Any } ?? NSNull()
+        o["media"] = c.media.map { attachmentJson($0) }
         return o
     }
 
@@ -872,6 +880,7 @@ struct ApiCodec {
         let reply = Json.string(o, "replyTo")
         c.replyTo = reply.isEmpty ? nil : reply
         c.sticker = Json.object(o, "sticker").flatMap { attachmentOf($0) }
+        c.media = Json.objects(o, "media").compactMap { attachmentOf($0) }
         return c
     }
 

@@ -135,6 +135,8 @@ const EN = {
   'Заметка': 'Note',
   'Хотя бы %s знаков': 'At least %s characters',
   'Источник — ссылка, начинается с https://': 'The source must be a link starting with https://',
+  'Фото, видео или GIF': 'Photo, video or GIF',
+  'В комментарий — до %s фото или видео': 'Up to %s photos or videos per comment',
 };
 
 const KEY = 'memory.lang';

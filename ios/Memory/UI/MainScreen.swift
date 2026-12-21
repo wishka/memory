@@ -156,6 +156,15 @@ struct MainScreen: View {
         .sheet(isPresented: commentsShown) {
             // Жалоба на комментарий — окном поверх самой шторки
             comments.reportSheet(model: model)
+                // Фото и видео комментария — тоже поверх шторки
+                .fullScreenCover(item: viewing) { attachment in
+                    MediaViewer(attachment: attachment, onClose: { model.closeMedia() }, onPerson: { id in
+                        model.closeMedia()
+                        model.closeComments()
+                        model.openPerson(id)
+                    })
+                    .environment(\.transcripts, transcriptActions)
+                }
         }
         // Жалоба: причина, пара слов, заблокировать автора
         .reportSheet(model: model, active: !commentsShown.wrappedValue && model.state.watchingLiveId == nil)
@@ -164,7 +173,8 @@ struct MainScreen: View {
             LegalDocViewer(doc: doc) { model.closeLegal() }
         }
         // Фото или видео — на весь экран; имя отметки на фото — страница человека
-        .fullScreenCover(item: viewing) { attachment in
+        // (пока открыто обсуждение — его показывает сама шторка)
+        .fullScreenCover(item: rootViewing) { attachment in
             MediaViewer(attachment: attachment, onClose: { model.closeMedia() }, onPerson: { id in
                 model.closeMedia()
                 model.openPerson(id)
@@ -377,6 +387,13 @@ struct MainScreen: View {
         }
     }
 
+    private var rootViewing: Binding<Attachment?> {
+        Binding(
+            get: { commentsShown.wrappedValue ? nil : model.state.viewing },
+            set: { if $0 == nil { model.closeMedia() } }
+        )
+    }
+
     private var viewing: Binding<Attachment?> {
         Binding(
             get: { model.state.viewing },
@@ -407,7 +424,10 @@ struct MainScreen: View {
                 // К своей записи — фильтр: скрытые слова, оскорбления, спам
                 hiddenOf: commentFilter(post),
                 closed: post.commentsOff,
-                onToggleClosed: commentsToggle(post)
+                onToggleClosed: commentsToggle(post),
+                onSendMedia: { model.addComment(id, $0, replyTo: $1, media: $2) },
+                onOpenMedia: { model.openMedia($0) },
+                recentGifs: state.recentGifs
             )
         } else if let id = state.commentsPrismId, let prism = state.findPrism(id) {
             CommentsSheet(

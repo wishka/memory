@@ -206,16 +206,34 @@ enum StickerArt {
         (trimmed as NSString).draw(in: rect, withAttributes: fill)
     }
 
+    /// Где фото в квадрате стороны s: закрывает его целиком (× zoom), сдвиг dx, dy — в сторонах квадрата.
+    static func photoRect(_ image: CGSize, _ p: PhotoParts, _ s: CGFloat) -> CGRect {
+        let k = max(s / max(1, image.width), s / max(1, image.height)) * p.zoom
+        let w = image.width * k
+        let h = image.height * k
+        return CGRect(x: (s - w) / 2 + p.dx * s, y: (s - h) / 2 + p.dy * s, width: w, height: h)
+    }
+
+    /// Вырезка в квадрате: целиком входит в него (× zoom), сдвиг dx, dy.
+    static func placedRect(_ image: CGSize, _ p: PhotoParts, _ s: CGFloat) -> CGRect {
+        let k = min(s / max(1, image.width), s / max(1, image.height)) * p.zoom
+        let w = image.width * k
+        let h = image.height * k
+        return CGRect(x: (s - w) / 2 + p.dx * s, y: (s - h) / 2 + p.dy * s, width: w, height: h)
+    }
+
+    /// Вырезанный объект на прозрачном квадрате: размер и место — из p.
+    static func placed(_ source: UIImage, _ p: PhotoParts) -> UIImage {
+        render { _ in source.draw(in: placedRect(source.size, p, size)) }
+    }
+
     static func photo(_ source: UIImage, _ p: PhotoParts) -> UIImage {
         render { ctx in
             let s = size
             let path = shapePath(p.shape, s, inset: s * 0.05)
             ctx.saveGState()
             path.addClip()
-            let k = max(s / source.size.width, s / source.size.height) * p.zoom
-            let w = source.size.width * k
-            let h = source.size.height * k
-            source.draw(in: CGRect(x: (s - w) / 2 + p.dx * s, y: (s - h) / 2 + p.dy * s, width: w, height: h))
+            source.draw(in: photoRect(source.size, p, s))
             ctx.restoreGState()
             if p.outline > 0 { stroke(path, color(p.outlineColor), s * 0.018 * CGFloat(p.outline)) }
             caption(p.caption, p.captionColor, centerY: s * 0.86, fontSize: s * 0.12)
@@ -459,5 +477,27 @@ enum StickerArt {
             frameRate: many ? min(24, max(2, fps)) : nil,
             pack: packId.isEmpty ? nil : packId
         )
+    }
+}
+
+/// Жесты в редакторе стикера: сдвиг одним пальцем, щипок двумя — вокруг
+/// точки между пальцами (она остаётся под пальцами). Как на Android.
+enum StickerGesture {
+    static let photoMin: CGFloat = 1
+    static let photoMax: CGFloat = 4
+    static let cutMin: CGFloat = 0.3
+    static let cutMax: CGFloat = 3
+
+    /// panX, panY — сдвиг в сторонах квадрата; cx, cy — точка щипка (0…1).
+    static func apply(_ p: PhotoParts, panX: CGFloat, panY: CGFloat, zoom: CGFloat, cx: CGFloat, cy: CGFloat, minZoom: CGFloat, maxZoom: CGFloat) -> PhotoParts {
+        var out = p
+        let z = min(maxZoom, max(minZoom, p.zoom * zoom))
+        let k = z / max(p.zoom, 0.0001)
+        let px = cx - 0.5
+        let py = cy - 0.5
+        out.zoom = z
+        out.dx = min(1, max(-1, px + (p.dx - px) * k + panX))
+        out.dy = min(1, max(-1, py + (p.dy - py) * k + panY))
+        return out
     }
 }

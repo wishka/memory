@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -401,6 +402,39 @@ open class CoreTest {
         // Стикер-картинка не с сервера — как есть
         val gif = JSONObject().put("id", "g").put("kind", "Photo").put("path", "https://media.example/x.gif")
         assertEquals(201, call("POST", "/v1/posts/$post/comments", b.access, JSONObject().put("text", "").put("sticker", gif)).code)
+    }
+
+    @Test
+    fun commentWithPhotosAndGif() {
+        val a = register("anna")
+        val b = register("boris")
+        val tus = mapOf("Tus-Resumable" to "1.0.0")
+        fun upload(who: Who): String {
+            val loc = call("POST", "/v1/uploads", who.access, headers = tus + ("Upload-Length" to "3")).headers.getValue("Location")
+            assertEquals(204, call("PATCH", loc, who.access, headers = tus + mapOf("Content-Type" to "application/offset+octet-stream", "Upload-Offset" to "0"), raw = "abc".toByteArray()).code)
+            return loc
+        }
+        val post = call("POST", "/v1/posts", b.access, JSONObject().put("text", "Привет")).json().getLong("id")
+        val photo = upload(a)
+        val media = JSONArray()
+            .put(JSONObject().put("id", "p").put("kind", "Photo").put("path", photo).put("mime", "image/jpeg"))
+            .put(JSONObject().put("id", "g").put("kind", "Photo").put("path", "https://media.example/x.gif").put("mime", "image/gif"))
+        // Без текста, только фото и гифка
+        val r = call("POST", "/v1/posts/$post/comments", a.access, JSONObject().put("text", "").put("media", media))
+        assertEquals(201, r.code)
+        val out = r.json()
+        assertEquals(2, out.getJSONArray("media").length())
+        assertEquals(photo.substringAfter("/v1/"), out.getJSONArray("media").getJSONObject(0).getString("path").substringAfter("/v1/"))
+        // Чужую загрузку не приложить, файлы — только фото и видео
+        val alien = JSONArray().put(JSONObject().put("id", "x").put("kind", "Photo").put("path", upload(b)))
+        assertEquals(422, call("POST", "/v1/posts/$post/comments", a.access, JSONObject().put("media", alien)).code)
+        val doc = JSONArray().put(JSONObject().put("id", "d").put("kind", "File").put("path", "https://x/y.pdf"))
+        assertEquals(400, call("POST", "/v1/posts/$post/comments", a.access, JSONObject().put("media", doc)).code)
+        // Удалили комментарий — его загрузка удалена вместе с ним
+        val id = photo.substringAfterLast('/')
+        assertNotNull(store.upload(id))
+        assertEquals(204, call("DELETE", "/v1/comments/${out.getLong("id")}", a.access).code)
+        assertNull(store.upload(id))
     }
 
     // ── Двухфакторный вход ───────────────────────────────────────────

@@ -44,6 +44,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
@@ -64,6 +66,7 @@ import kotlinx.coroutines.withContext
 import ru.wishka.memory.data.Attachment
 import ru.wishka.memory.data.MediaFiles
 import ru.wishka.memory.data.MediaKind
+import ru.wishka.memory.data.MediaShape
 import ru.wishka.memory.data.sizeTitle
 import ru.wishka.memory.ui.theme.Palette
 import java.io.File
@@ -79,7 +82,14 @@ fun rememberThumbnail(attachment: Attachment, maxSide: Int = 720): ImageBitmap? 
 
 /** Плитка фото или видео: картинка с обрезкой по рамке, у видео — значок «пуск». */
 @Composable
-fun MediaTile(attachment: Attachment, modifier: Modifier = Modifier, maxSide: Int = 720, onClick: (() -> Unit)? = null) {
+fun MediaTile(
+    attachment: Attachment,
+    modifier: Modifier = Modifier,
+    maxSide: Int = 720,
+    /** Целиком, без обрезки: по краям — то же фото, размытое и притушенное. */
+    fit: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
     val thumb = if (attachment.isGif) null else rememberThumbnail(attachment, maxSide)
     Box(
         modifier = modifier
@@ -95,8 +105,15 @@ fun MediaTile(attachment: Attachment, modifier: Modifier = Modifier, maxSide: In
         contentAlignment = Alignment.Center,
     ) {
         if (attachment.isGif) {
-            GifImage(attachment.path, Modifier.fillMaxSize(), crop = true)
+            GifImage(attachment.path, Modifier.fillMaxSize(), crop = !fit)
             GifBadge(Modifier.align(Alignment.BottomStart).padding(8.dp))
+        } else if (thumb != null && fit) {
+            // Поля вокруг фото другой формы — его же размытая копия, а не пустота
+            Image(
+                thumb, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.45f,
+                modifier = Modifier.fillMaxSize().blur(24.dp),
+            )
+            Image(thumb, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         } else if (thumb != null) {
             Image(thumb, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
@@ -132,22 +149,31 @@ fun GifBadge(modifier: Modifier = Modifier) {
  * Фото и видео записи. Одно — во всю ширину; несколько — листаются
  * вбок, с номером «2 / 5». Нажатие открывает на весь экран, двумя
  * пальцами — увеличить прямо в ленте.
+ *
+ * Фото не обрезается: рамка берёт форму первого снимка (от 4:5 до 1.91:1,
+ * как в Instagram), а снимок другой формы входит целиком — поля по краям
+ * заполняет его размытая копия. height != null — рамка прежней высоты
+ * (витрина товаров), и тоже без обрезки.
  */
 @Composable
-fun PostMedia(media: List<Attachment>, onOpen: (Attachment) -> Unit, modifier: Modifier = Modifier, height: Dp = 260.dp) {
+fun PostMedia(media: List<Attachment>, onOpen: (Attachment) -> Unit, modifier: Modifier = Modifier, height: Dp? = null) {
     if (media.isEmpty()) return
+    // Форма рамки — по первому снимку (миниатюра сохраняет пропорции)
+    val first = if (media[0].isGif) null else rememberThumbnail(media[0], 720)
+    val ratio = MediaShape.frame(first?.width ?: 0, first?.height ?: 0)
+    val frame = if (height != null) Modifier.fillMaxWidth().height(height) else Modifier.fillMaxWidth().aspectRatio(ratio)
     if (media.size == 1) {
         Column(modifier.fillMaxWidth()) {
-            MediaTile(media[0], Modifier.fillMaxWidth().height(height).pinchZoom().clip(RoundedCornerShape(16.dp)), onClick = { onOpen(media[0]) })
+            MediaTile(media[0], frame.pinchZoom().clip(RoundedCornerShape(16.dp)), fit = true, onClick = { onOpen(media[0]) })
             MediaCaption(media[0].caption)
         }
         return
     }
     val pager = rememberPagerState(pageCount = { media.size })
     Column(modifier.fillMaxWidth()) {
-    Box(modifier = Modifier.fillMaxWidth().height(height).pinchZoom().clip(RoundedCornerShape(16.dp))) {
+    Box(modifier = frame.pinchZoom().clip(RoundedCornerShape(16.dp))) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-            MediaTile(media[page], Modifier.fillMaxSize(), onClick = { onOpen(media[page]) })
+            MediaTile(media[page], Modifier.fillMaxSize(), fit = true, onClick = { onOpen(media[page]) })
         }
         Text(
             "${pager.currentPage + 1} / ${media.size}",

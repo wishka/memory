@@ -10,6 +10,11 @@ import androidx.compose.ui.platform.LocalContext
 import ru.wishka.memory.i18n.t
 import ru.wishka.memory.i18n.tf
 import androidx.compose.foundation.background
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,10 +83,39 @@ fun CommentsSheet(
     closed: Boolean = false,
     /** Своя запись: переключатель «Выключить комментарии». */
     onToggleClosed: (() -> Unit)? = null,
+    /** Комментарий с фото, видео или гифками; null — только текст и стикеры (PRISM). */
+    onSendMedia: ((text: String, replyTo: String, media: List<ru.wishka.memory.data.Attachment>) -> Unit)? = null,
+    /** Открыть фото или видео комментария на весь экран. */
+    onOpenMedia: (ru.wishka.memory.data.Attachment) -> Unit = {},
+    /** Недавние гифки — во вкладке «GIF». */
+    recentGifs: List<ru.wishka.memory.data.Attachment> = emptyList(),
 ) {
-    var choosingSticker by remember { mutableStateOf(false) }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    var choosingSticker by remember { mutableStateOf(false) }
+    var choosingGif by remember { mutableStateOf(false) }
+    var mediaMenu by remember { mutableStateOf(false) }
+    // Выбранные, но ещё не отправленные фото, видео и гифки
+    val attached = remember { androidx.compose.runtime.mutableStateListOf<ru.wishka.memory.data.Attachment>() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Закрыли шторку, не отправив, — свои копии файлов больше не нужны
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { attached.forEach { ru.wishka.memory.data.MediaFiles.delete(it) } }
+    }
+    val gallery = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(MAX_COMMENT_FILES),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val room = (MAX_COMMENT_FILES - attached.size).coerceAtLeast(0)
+            val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                uris.take(room).mapNotNull { ru.wishka.memory.data.MediaFiles.import(context, it) }
+                    .filter { it.kind == ru.wishka.memory.data.MediaKind.Photo || it.kind == ru.wishka.memory.data.MediaKind.Video }
+            }
+            if (items.size < uris.size) Toast.makeText(context, tf("В комментарий — до %s фото или видео", MAX_COMMENT_FILES.toString()), Toast.LENGTH_SHORT).show()
+            attached.addAll(items)
+        }
+    }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var text by rememberSaveable { mutableStateOf("") }
     // Кому отвечаем: имя автора комментария; "" — просто комментарий
     var replyTo by rememberSaveable { mutableStateOf("") }
@@ -142,6 +176,7 @@ fun CommentsSheet(
                         onDelete = { onDelete(c.id) },
                         onLike = { onLike(c.id) },
                         onAuthor = { onAuthor(c.author.id) },
+                        onOpenMedia = onOpenMedia,
                     )
                 }
             }
@@ -177,6 +212,26 @@ fun CommentsSheet(
                 return@Column
             }
             MentionSuggestions(text, { text = it.take(1000) }, Modifier.padding(horizontal = 12.dp))
+            // Что уйдёт с комментарием: миниатюры с крестиком
+            if (attached.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    attached.toList().forEach { a ->
+                        Box(Modifier.size(64.dp)) {
+                            MediaTile(a, Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)), maxSide = 256)
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(2.dp).size(22.dp).clip(CircleShape)
+                                    .background(Palette.Night.copy(alpha = 0.8f))
+                                    .clickable { attached.remove(a); ru.wishka.memory.data.MediaFiles.delete(a) },
+                                contentAlignment = Alignment.Center,
+                            ) { Glyph(LineIcon.Close, Palette.Ink, size = 12.dp, description = t("Убрать")) }
+                        }
+                    }
+                }
+            }
+            val canSend = text.isNotBlank() || attached.isNotEmpty()
             Row(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 verticalAlignment = Alignment.Bottom,
@@ -186,6 +241,19 @@ fun CommentsSheet(
                     modifier = Modifier.size(46.dp).clip(CircleShape).glass(CircleShape).clickable { choosingSticker = true },
                     contentAlignment = Alignment.Center,
                 ) { Glyph(LineIcon.Sticker, Palette.Lilac, size = 22.dp, description = LineIcon.Sticker.label) }
+                if (onSendMedia != null) Box {
+                    Box(
+                        modifier = Modifier.size(46.dp).clip(CircleShape).glass(CircleShape).clickable(enabled = attached.size < MAX_COMMENT_FILES) { mediaMenu = true },
+                        contentAlignment = Alignment.Center,
+                    ) { Glyph(LineIcon.Image, if (attached.size < MAX_COMMENT_FILES) Palette.Lilac else Palette.Mist, size = 22.dp, description = t("Фото, видео или GIF")) }
+                    MemoryMenu(expanded = mediaMenu, onDismiss = { mediaMenu = false }) {
+                        MenuRow(LineIcon.Image, t("Фото или видео")) {
+                            mediaMenu = false
+                            gallery.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        }
+                        MenuRow(LineIcon.Gif, "GIF") { mediaMenu = false; choosingGif = true }
+                    }
+                }
                 GlassField(
                     text, { text = it.take(1000) }, t("Комментарий"),
                     maxLines = 4,
@@ -196,16 +264,21 @@ fun CommentsSheet(
                         .size(46.dp)
                         .clip(CircleShape)
                         .background(
-                            if (text.isBlank()) Brush.linearGradient(listOf(Palette.Plum, Palette.Plum))
+                            if (!canSend) Brush.linearGradient(listOf(Palette.Plum, Palette.Plum))
                             else Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))
                         )
-                        .clickable(enabled = text.isNotBlank()) {
-                            onSend(text, replyTo, null)
+                        .clickable(enabled = canSend) {
+                            if (attached.isNotEmpty() && onSendMedia != null) {
+                                val files = attached.toList()
+                                // Файлы теперь у комментария — шторка их не удаляет
+                                attached.clear()
+                                onSendMedia(text, replyTo, files)
+                            } else onSend(text, replyTo, null)
                             text = ""
                             replyTo = ""
                         },
                     contentAlignment = Alignment.Center,
-                ) { Glyph(LineIcon.Send, if (text.isBlank()) Palette.Mist else Palette.Ink) }
+                ) { Glyph(LineIcon.Send, if (!canSend) Palette.Mist else Palette.Ink) }
             }
         }
     }
@@ -216,7 +289,21 @@ fun CommentsSheet(
             onDismiss = { choosingSticker = false },
         )
     }
+    if (choosingGif) {
+        // Гифка не уходит сразу: ложится к фото, можно дописать текст
+        StickerPicker(
+            stickers,
+            onPick = { gif -> if (attached.size < MAX_COMMENT_FILES) attached.add(gif) else ru.wishka.memory.data.MediaFiles.delete(gif) },
+            onDismiss = { choosingGif = false },
+            recentGifs = recentGifs,
+            gifs = true,
+            startOnGifs = true,
+        )
+    }
 }
+
+/** Сколько фото, видео и гифок — в одном комментарии (как на сервере). */
+private const val MAX_COMMENT_FILES = 4
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -229,6 +316,7 @@ private fun CommentRow(
     onDelete: () -> Unit,
     onLike: () -> Unit,
     onAuthor: () -> Unit,
+    onOpenMedia: (ru.wishka.memory.data.Attachment) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.Top) {
@@ -255,6 +343,7 @@ private fun CommentRow(
                 }
                 if (comment.text.isNotEmpty()) RichText(comment.text)
                 comment.sticker?.let { StickerImage(it, size = 110.dp) }
+                if (comment.media.isNotEmpty()) CommentMedia(comment.media, onOpenMedia)
             }
             MemoryMenu(expanded = menu, onDismiss = { menu = false }) {
                 MenuRow(LineIcon.Reply, t("Ответить")) { menu = false; onReply() }
@@ -284,5 +373,29 @@ private fun CommentRow(
                 )
             }
         }
+    }
+}
+
+/**
+ * Фото, видео и гифки комментария: одно — побольше, целиком, без обрезки;
+ * несколько — квадратики в ряд. Нажатие — на весь экран.
+ */
+@Composable
+private fun CommentMedia(media: List<ru.wishka.memory.data.Attachment>, onOpen: (ru.wishka.memory.data.Attachment) -> Unit) {
+    Spacer(Modifier.height(6.dp))
+    if (media.size == 1) {
+        val a = media[0]
+        MediaTile(
+            a, Modifier.fillMaxWidth(0.75f).heightIn(max = 260.dp).aspectRatio(1f).clip(RoundedCornerShape(14.dp)),
+            maxSide = 480, fit = true, onClick = { onOpen(a) },
+        )
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        media.forEach { a ->
+            MediaTile(a, Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(12.dp)), maxSide = 320, onClick = { onOpen(a) })
+        }
+        // Меньше четырёх — квадратики того же размера
+        repeat(4 - media.size) { Spacer(Modifier.weight(1f)) }
     }
 }

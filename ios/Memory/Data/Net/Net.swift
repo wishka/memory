@@ -258,6 +258,18 @@ final class Net {
         return key
     }
 
+    /// Комментарий с фото, видео или гифкой: файлы — в загрузки, комментарий — следом.
+    @discardableResult
+    func queueComment(_ postId: Int64, _ comment: Comment) -> String {
+        let key = newKey()
+        queueMedia(key, comment.media)
+        var payload: JSONObject = [:]
+        payload["post"] = postId
+        payload["comment"] = codec().commentJson(comment)
+        outbox.enqueue(OutboxOp(key: key, kind: .createComment, target: comment.id, payload: Json.string(payload)))
+        return key
+    }
+
     /// Свой PRISM: видео и обложка — в загрузки, ролик — в очередь.
     @discardableResult
     func queuePrism(_ prism: Prism) -> String {
@@ -442,6 +454,12 @@ final class Net {
             if let v = prism.video { body["video"] = c.attachmentJson(withRemote([v], remote)[0]) }
             if let cv = prism.cover { body["cover"] = c.attachmentJson(withRemote([cv], remote)[0]) }
             return try await api.send("POST", "/v1/prisms", body: body, key: op.key)
+        case .createComment:
+            guard let p = Json.parse(op.payload), let co = Json.object(p, "comment"), var comment = c.commentOf(co) else {
+                throw NetError(.badData, message: "payload")
+            }
+            comment.media = withRemote(comment.media, remote)
+            return try await api.send("POST", "/v1/posts/\(Json.long(p, "post"))/comments", body: api.commentBody(comment), key: op.key)
         case .saveCommunity:
             guard let o = Json.parse(op.payload), let g = c.groupOf(o) else { throw NetError(.badData, message: "payload") }
             return try await saveCommunity(g, op, remote)
@@ -515,7 +533,7 @@ final class Net {
             rememberPersonalSent(op, answer)
             return
         }
-        let kinds: [OpKind] = [.createPost, .createStory, .createGroupPost, .createPrism]
+        let kinds: [OpKind] = [.createPost, .createStory, .createGroupPost, .createPrism, .createComment]
         if !kinds.contains(op.kind) { return }
         guard let answer else { return }
         let id = Json.long(answer, "id")
@@ -581,6 +599,7 @@ final class Net {
             switch item.kind {
             case .createStory: path = "/v1/stories/\(item.serverId)"
             case .sendMessage: path = "/v1/chats/self/messages/\(item.serverId)"
+            case .createComment: path = "/v1/comments/\(item.serverId)"
             default: path = "/v1/posts/\(item.serverId)"
             }
             queueCall("DELETE", path)

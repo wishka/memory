@@ -631,6 +631,9 @@ private fun MainScreen(vm: AppViewModel, onSaveProfile: (String, ProfileInfo) ->
                     hiddenOf = { c -> if (post.author.id == state.me.id) state.hiddenReason(c.text, c.author.id) else null },
                     closed = post.commentsOff,
                     onToggleClosed = if (post.author.id == state.me.id) ({ vm.toggleComments(id) }) else null,
+                    onSendMedia = { text, replyTo, media -> vm.addComment(id, text, replyTo, media = media) },
+                    onOpenMedia = vm::openMedia,
+                    recentGifs = state.recentGifs,
                 )
             }
         }

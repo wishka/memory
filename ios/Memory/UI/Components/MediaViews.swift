@@ -35,19 +35,51 @@ struct MediaThumbnail: View {
     }
 }
 
+/// Фото целиком в рамке другой формы: поля — его же размытая копия, а не пустота.
+private struct FitThumbnail: View {
+    let attachment: Attachment
+    var maxPixel: CGFloat = 900
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+                    .blur(radius: 24)
+                    .opacity(0.45)
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                Palette.plumRGB.opacity(0.6)
+                Glyph(kind: attachment.kind == .video ? .video : .image, color: Palette.mist)
+            }
+        }
+        .task(id: attachment.id) {
+            let item = attachment
+            let side = maxPixel
+            image = await Task.detached(priority: .userInitiated) {
+                MediaFiles.thumbnail(item, maxPixel: side)
+            }.value
+        }
+    }
+}
+
 /// Плитка фото или видео: картинка с обрезкой по рамке, у видео — значок «пуск».
 struct MediaTile: View {
     let attachment: Attachment
     var maxPixel: CGFloat = 900
+    /// Целиком, без обрезки: по краям — то же фото, размытое и притушенное.
+    var fit: Bool = false
     var onTap: (() -> Void)? = nil
 
     var body: some View {
         let tile = ZStack {
             if attachment.isGif {
                 // Гифка играет сама, с меткой «GIF»
-                Color.clear.overlay { GifImage(attachment: attachment, crop: true, maxPixel: min(maxPixel, 640)) }.clipped()
+                Color.clear.overlay { GifImage(attachment: attachment, crop: !fit, maxPixel: min(maxPixel, 640)) }.clipped()
                     .background(Palette.plumRGB.opacity(0.6))
                     .overlay(alignment: .bottomLeading) { GifBadge().padding(8) }
+            } else if fit {
+                Color.clear.overlay { FitThumbnail(attachment: attachment, maxPixel: maxPixel) }.clipped()
             } else {
                 Color.clear.overlay { MediaThumbnail(attachment: attachment, maxPixel: maxPixel) }.clipped()
             }
@@ -82,15 +114,29 @@ struct MediaTile: View {
 /// Фото и видео записи. Одно — во всю ширину; несколько — листаются вбок,
 /// с номером «2 / 5». Нажатие открывает на весь экран, двумя пальцами —
 /// увеличить прямо в ленте.
+///
+/// Фото не обрезается: рамка берёт форму первого снимка (от 4:5 до 1.91:1,
+/// как в Instagram), а снимок другой формы входит целиком — поля по краям
+/// заполняет его размытая копия. height — рамка прежней высоты (витрина),
+/// тоже без обрезки.
 struct PostMediaView: View {
     let media: [Attachment]
-    var height: CGFloat = 260
+    var height: CGFloat? = nil
     let onOpen: (Attachment) -> Void
     @State private var page = 0
+    /// Форма рамки — по первому снимку; пока он читается — квадрат.
+    @State private var ratio: CGFloat = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             carousel
+                .task(id: media.first?.id) {
+                    guard height == nil, let first = media.first else { return }
+                    let size = await Task.detached(priority: .userInitiated) {
+                        MediaFiles.thumbnail(first, maxPixel: 120)?.size
+                    }.value
+                    ratio = MediaShape.frame(size)
+                }
             // Подпись того фото, что сейчас на экране
             let caption = media.indices.contains(page) ? media[page].caption : (media.first?.caption ?? "")
             if !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -105,22 +151,20 @@ struct PostMediaView: View {
     private var carousel: some View {
         if media.count == 1 {
             // Увеличение — внутри рамки карточки: рамка обрезает
-            MediaTile(attachment: media[0]) { onOpen(media[0]) }
-                .frame(height: height)
-                .frame(maxWidth: .infinity)
+            framed(MediaTile(attachment: media[0], fit: true) { onOpen(media[0]) })
                 .pinchZoom()
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         } else if media.count > 1 {
             TabView(selection: $page) {
                 ForEach(Array(media.enumerated()), id: \.element.id) { index, item in
-                    MediaTile(attachment: item) { onOpen(item) }
+                    MediaTile(attachment: item, fit: true) { onOpen(item) }
                         .tag(index)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             // Двумя пальцами — увеличение, а не перелистывание: жест важнее листалки
             .pinchZoom(highPriority: true)
-            .frame(height: height)
+            .modifier(FrameShape(height: height, ratio: ratio))
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 Text("\(page + 1) / \(media.count)")
@@ -130,6 +174,24 @@ struct PostMediaView: View {
                     .background(Capsule().fill(Palette.voidRGB.opacity(0.6)))
                     .padding(10)
             }
+        }
+    }
+
+    private func framed<V: View>(_ view: V) -> some View {
+        view.modifier(FrameShape(height: height, ratio: ratio))
+    }
+}
+
+/// Рамка фото записи: своей высоты или по форме снимка.
+private struct FrameShape: ViewModifier {
+    let height: CGFloat?
+    let ratio: CGFloat
+
+    func body(content: Content) -> some View {
+        if let height {
+            content.frame(height: height).frame(maxWidth: .infinity)
+        } else {
+            content.aspectRatio(ratio, contentMode: .fit).frame(maxWidth: .infinity)
         }
     }
 }

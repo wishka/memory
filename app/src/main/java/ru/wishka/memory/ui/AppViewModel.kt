@@ -2068,19 +2068,38 @@ class AppViewModel(
     }
 
     /** Комментарий к записи в ленте или в группе. */
-    fun addComment(postId: Long, text: String, replyTo: String = "", sticker: Attachment? = null) {
+    fun addComment(postId: Long, text: String, replyTo: String = "", sticker: Attachment? = null, media: List<Attachment> = emptyList()) {
         Telemetry.track(AppEvent.CommentSent)
         val trimmed = text.trim().take(1000)
-        if (trimmed.isEmpty() && sticker == null) return
+        val files = media.take(MAX_COMMENT_MEDIA)
+        if (trimmed.isEmpty() && sticker == null && files.isEmpty()) return
         val target = _state.value.findPost(postId)
         if (target != null && target.commentsOff && target.author.id != _state.value.me.id) {
             _state.update { it.copy(notice = t("Автор выключил комментарии")) }
             return
         }
         if (!commentLimiter.allow(clock())) return tooOften()
-        val comment = Comment(nextId++, _state.value.me, trimmed, createdAt = clock(), replyTo = replyTo, sticker = sticker)
+        val comment = Comment(nextId++, _state.value.me, trimmed, createdAt = clock(), replyTo = replyTo, sticker = sticker, media = files)
         updatePost(postId) { it.copy(comments = it.comments + 1, commentList = it.commentList + comment) }
-        if (isServerPost(postId)) sendComment(postId, comment)
+        files.filter { it.isGif }.forEach(::rememberGif)
+        if (!isServerPost(postId)) return
+        if (files.isEmpty()) sendComment(postId, comment)
+        else {
+            // С файлами — через очередь: сначала загрузки, потом сам комментарий;
+            // переживёт и обрыв сети, и закрытое приложение
+            runCatching { net.queueComment(postId, comment) }.onSuccess { queuedComments[comment.id] = it }
+            kickNet()
+        }
+    }
+
+    /** Комментарии с файлами, что ещё в очереди: номер на телефоне → ключ очереди. */
+    private val queuedComments = HashMap<Long, String>()
+
+    /** В какой записи (ленты или группы) этот комментарий. */
+    private fun postOfComment(commentId: Long): Long? {
+        val s = _state.value
+        return (s.posts.asSequence() + s.groups.asSequence().flatMap { it.posts.asSequence() })
+            .firstOrNull { p -> p.commentList.any { it.id == commentId } }?.id
     }
 
     /** Комментарий — на сервер; ответ — тот же комментарий с номером сервера. Не ушёл — убрать. */
@@ -2106,6 +2125,19 @@ class AppViewModel(
                 p.copy(commentList = list + pending, comments = list.size + pending.size)
             }
             peopleChanged()
+            fetchCommentMedia(postId, list)
+        }
+    }
+
+    /** Фото, видео и гифки комментариев с сервера — скачать и показывать копию. */
+    private suspend fun fetchCommentMedia(postId: Long, comments: List<Comment>) {
+        for (c in comments) {
+            if (c.media.none { net.isRemote(it.path) }) continue
+            val local = c.media.map { a ->
+                if (!net.isRemote(a.path)) a
+                else runCatching { net.fetchMedia(a.path, ext = mediaExt(a)) }.getOrNull()?.let { a.copy(path = it.path) } ?: a
+            }
+            updatePost(postId) { p -> p.copy(commentList = p.commentList.map { if (it.id == c.id) it.copy(media = local) else it }) }
         }
     }
 
@@ -2115,8 +2147,13 @@ class AppViewModel(
         val post = _state.value.findPost(postId) ?: return
         // Свой — всегда; под своей записью — любой
         if (post.commentList.none { it.id == commentId && (it.author.id == me || post.author.id == me) }) return
+        val removed = post.commentList.firstOrNull { it.id == commentId }
         updatePost(postId) { p -> p.copy(comments = (p.comments - 1).coerceAtLeast(0), commentList = p.commentList.filterNot { it.id == commentId }) }
         if (isServerPost(postId) && isServerComment(commentId)) runCatching { net.queueCall("DELETE", "/v1/comments/$commentId") }
+        // Ещё в очереди — снять (уже ушёл — удалится на сервере, когда придёт номер)
+        queuedComments.remove(commentId)?.let { key -> runCatching { net.discard(key) } }
+        // Свои файлы комментария на телефоне больше не нужны
+        if (removed != null && removed.author.id == me) removed.media.forEach { a -> if (!a.path.startsWith("/v1/") && !a.path.startsWith("http")) MediaFiles.delete(a) }
         kickNet()
     }
 
@@ -3010,6 +3047,7 @@ class AppViewModel(
                 val post = s.findPost(ev.postId)
                 if (post != null && post.commentList.none { it.id == c.id }) {
                     updatePost(ev.postId) { it.copy(comments = it.comments + 1, commentList = it.commentList + c) }
+                    if (c.media.isNotEmpty()) viewModelScope.launch { fetchCommentMedia(ev.postId, listOf(c)) }
                 }
                 peopleChanged()
                 if (post != null) notify(Nudges.commented(c.author, post, c.text)) else notify(Nudges.commentedOn(c.author, ev.postId, c.text))
@@ -3484,6 +3522,14 @@ class AppViewModel(
         val stories = sent.filter { it.kind == OpKind.CreateStory }.associate { it.localId to it.serverId }
         val groupPosts = sent.filter { it.kind == OpKind.CreateGroupPost }.associate { it.localId to it.serverId }
         val prisms = sent.filter { it.kind == OpKind.CreatePrism }.associate { it.localId to it.serverId }
+        // Комментарии с файлами, ушедшие через очередь, — с номером сервера
+        for (c in sent.filter { it.kind == OpKind.CreateComment }) {
+            queuedComments.remove(c.localId)
+            val postId = postOfComment(c.localId) ?: continue
+            updatePost(postId) { p ->
+                p.copy(commentList = p.commentList.map { if (it.id == c.localId) it.copy(id = c.serverId) else it }.distinctBy { it.id })
+            }
+        }
         // «Личное», ушедшее в фоне: время сервера — по нему его удаляют и узнают при сверке
         val personal = sent.filter { it.kind == OpKind.SendMessage }.associate { it.localId to it.serverId }
         if (personal.isNotEmpty()) updateChat(PERSONAL_CHAT_ID) { c ->
@@ -3750,6 +3796,10 @@ class AppViewModel(
                     _state.update { it.copy(netNotice = t("Запись не отправлена: файл не нашёлся. Она осталась только на этом телефоне.")) }
                 }
                 OpKind.CreatePrism -> _state.update { it.copy(netNotice = t("PRISM не отправлен: видео не нашлось. Он остался только на этом телефоне.")) }
+                OpKind.CreateComment -> {
+                    queuedComments.remove(op.target)
+                    _state.update { it.copy(netNotice = t("Комментарий не отправлен: фото или видео не нашлось.")) }
+                }
                 OpKind.SendMessage -> {
                     val localId = runCatching { org.json.JSONObject(op.payload).getLong("id") }.getOrNull()
                     if (localId != null) updateMessage(op.target.toInt(), localId) { it.copy(pending = false) }
@@ -6829,6 +6879,8 @@ class AppViewModel(
         const val STRANGER_CHAT_BASE = 2_000_000
         /** Сколько фото и видео можно приложить к одной записи или сообщению. */
         const val MAX_MEDIA = 10
+        /** Сколько фото, видео и гифок — в одном комментарии. */
+        const val MAX_COMMENT_MEDIA = 4
 
         /** Сколько фото у товара витрины. */
         const val MAX_PRODUCT_PHOTOS = 5

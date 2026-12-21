@@ -11,6 +11,8 @@ const root = document.getElementById('app');
 
 const MAX_TEXT = 2000;
 const MAX_PHOTOS = 10;
+/** Фото, видео и гифок в одном комментарии — как на сервере. */
+const MAX_COMMENT_FILES = 4;
 const MAX_MOMENT = 60;
 
 const state = {
@@ -582,28 +584,67 @@ async function postPage(id) {
   const more = h('div');
   const input = h('textarea', { rows: 2, maxlength: 1000, placeholder: t('Написать комментарий…'), 'aria-label': t('Комментарий') });
   const send = h('button.primary', { type: 'submit' }, t('Отправить'));
+  // Фото, видео и гифки к комментарию — до четырёх
+  const files = []; // { file, url }
+  const strip = h('div.cstrip');
+  const fileInput = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
+  const attach = h('button.icon', { type: 'button', 'aria-label': t('Фото, видео или GIF'), title: t('Фото, видео или GIF'), onclick: () => fileInput.click() }, '🖼');
+  const paintFiles = () => {
+    mount(strip, files.map((f, i) => h('figure.cthumb',
+      f.file.type.startsWith('video/') ? h('video', { src: f.url, muted: true, preload: 'metadata' }) : h('img', { src: f.url, alt: '' }),
+      h('button.icon.small', { type: 'button', 'aria-label': t('Убрать'), onclick: () => { URL.revokeObjectURL(f.url); files.splice(i, 1); paintFiles(); } }, '×'))));
+    attach.disabled = files.length >= MAX_COMMENT_FILES;
+  };
+  fileInput.addEventListener('change', () => {
+    for (const f of fileInput.files) {
+      if (files.length >= MAX_COMMENT_FILES) { toast(tf('В комментарий — до %s фото или видео', MAX_COMMENT_FILES), 'bad'); break; }
+      if (f.type.startsWith('image/') || f.type.startsWith('video/')) files.push({ file: f, url: URL.createObjectURL(f) });
+    }
+    fileInput.value = '';
+    paintFiles();
+  });
+  const status = h('span.muted.small', { 'aria-live': 'polite' });
   const closed = p.commentsOff && p.author !== api.me.id;
   const form = closed ? h('p.muted', t('Автор выключил комментарии')) : h('form.comment-form', {
     onsubmit: async (e) => {
       e.preventDefault();
       const text = input.value.trim();
-      if (!text) return;
+      if (!text && !files.length) return;
       send.disabled = true;
+      attach.disabled = true;
       try {
-        const c = await api.call('POST', `/v1/posts/${id}/comments`, { text }, { idempotent: true });
+        const body = { text };
+        if (files.length) {
+          body.media = [];
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i].file;
+            const video = f.type.startsWith('video/');
+            const blob = video ? f : await shrink(f);
+            const path = await api.upload(blob, f.name, (share) => {
+              status.textContent = tf('Загружаем фото %s из %s · %s%', i + 1, files.length, Math.round(share * 100));
+            });
+            body.media.push({ id: 'w' + Date.now().toString(36) + i, kind: video ? 'Video' : 'Photo', path, name: f.name, size: blob.size, mime: blob.type || f.type });
+          }
+        }
+        const c = await api.call('POST', `/v1/posts/${id}/comments`, body, { idempotent: true });
         remember(c.authorInfo);
         list.append(commentRow(c, p));
         input.value = '';
+        for (const f of files) URL.revokeObjectURL(f.url);
+        files.length = 0;
+        paintFiles();
         p.comments = (p.comments || 0) + 1;
       } catch (err) {
         toast(explain(err), 'bad');
       } finally {
+        status.textContent = '';
         send.disabled = false;
+        attach.disabled = files.length >= MAX_COMMENT_FILES;
       }
     },
-  }, input, send);
+  }, attach, fileInput, input, send);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
-  mount(box, postCard(p, { full: true }), h('section.card', { 'aria-label': t('Комментарии') }, h('h2', t('Комментарии')), list, more, form));
+  mount(box, postCard(p, { full: true }), h('section.card', { 'aria-label': t('Комментарии') }, h('h2', t('Комментарии')), list, more, closed ? null : strip, closed ? null : status, form));
   let cursor = null;
   const load = async () => {
     try {
@@ -626,11 +667,28 @@ function commentRow(c, post) {
     h('div.body',
       h('div', h('a.name', { href: '#/u/' + c.author }, who.name), ' ', h('span.muted', ago(c.createdAt || Date.now()))),
       c.text ? h('div.text', linkify(c.text)) : null,
-      c.sticker ? h('div.muted', '🏷') : null),
+      c.sticker ? h('div.muted', '🏷') : null,
+      c.media && c.media.length ? commentMedia(c.media) : null),
     canDelete ? h('button.icon.small', { type: 'button', 'aria-label': t('Удалить'), title: t('Удалить'), onclick: async () => {
       try { await api.call('DELETE', '/v1/comments/' + c.id); row.remove(); } catch (e) { toast(explain(e), 'bad'); }
     } }, '×') : null);
   return row;
+}
+
+/** Фото, видео и гифки комментария: целиком, без обрезки; нажатие — оригинал в новой вкладке. */
+function commentMedia(media) {
+  const grid = h('div.cmedia' + (media.length === 1 ? '.one' : ''));
+  for (const m of media) {
+    const cell = h('div.ph', m.kind === 'Video' ? '🎬' : '🖼');
+    grid.append(cell);
+    api.mediaUrl(m.path).then((url) => {
+      if (!url) return;
+      cell.replaceWith(m.kind === 'Video'
+        ? h('video', { src: url, controls: true, playsinline: true, preload: 'metadata' })
+        : h('a', { href: url, target: '_blank', rel: 'noopener' }, h('img', { src: url, alt: t('Фото'), loading: 'lazy' })));
+    }).catch(() => { cell.textContent = '⚠︎'; });
+  }
+  return grid;
 }
 
 // ==================== Новая запись ====================

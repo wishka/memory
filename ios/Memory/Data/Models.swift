@@ -176,6 +176,13 @@ struct Comment: Identifiable, Equatable, Codable {
     var replyTo: String? = nil
     /// Стикер вместо текста или вместе с ним.
     var sticker: Attachment? = nil
+    /// Фото, видео и гифки (до четырёх). Необязательное — старые сохранения читаются без него.
+    var mediaList: [Attachment]? = nil
+
+    var media: [Attachment] {
+        get { mediaList ?? [] }
+        set { mediaList = newValue.isEmpty ? nil : newValue }
+    }
 
     var likes: Int {
         get { likeCount ?? 0 }
