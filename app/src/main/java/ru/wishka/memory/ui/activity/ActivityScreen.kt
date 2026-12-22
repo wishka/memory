@@ -174,10 +174,10 @@ fun ActivityBell(unread: Int, onClick: () -> Unit) {
                 Modifier
                     .align(Alignment.TopEnd)
                     .clip(CircleShape)
-                    .background(Palette.Orchid)
+                    .background(Palette.AccentA)
                     .padding(horizontal = 5.dp, vertical = 1.dp),
             ) {
-                Text(if (unread > 99) "99+" else "$unread", style = MaterialTheme.typography.labelSmall, color = Palette.Ink)
+                Text(if (unread > 99) "99+" else "$unread", style = MaterialTheme.typography.labelSmall, color = Palette.OnAccent)
             }
         }
     }

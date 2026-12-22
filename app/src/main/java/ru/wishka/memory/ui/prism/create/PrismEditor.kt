@@ -555,7 +555,7 @@ fun LabeledSlider(title: String, value: Float, range: ClosedFloatingPointRange<F
 @Composable
 fun sliderColors() = SliderDefaults.colors(
     thumbColor = Palette.Ink,
-    activeTrackColor = Palette.Orchid,
+    activeTrackColor = Palette.AccentA,
     inactiveTrackColor = Palette.Plum,
 )
 

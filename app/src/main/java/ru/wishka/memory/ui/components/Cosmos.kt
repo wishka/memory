@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
@@ -51,7 +52,10 @@ fun CosmicBackground(modifier: Modifier = Modifier) {
     }
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(Brush.verticalGradient(listOf(Palette.Night, Palette.Void, Palette.Void)))
-        val light = ThemeState.light
+        if (ThemeState.light) {
+            dawnNebula(stars)
+            return@Canvas
+        }
         drawRect(
             Brush.radialGradient(
                 listOf(Palette.Orchid.copy(alpha = 0.32f), Color.Transparent),
@@ -66,8 +70,7 @@ fun CosmicBackground(modifier: Modifier = Modifier) {
                 radius = size.width * 1.0f,
             )
         )
-        // Днём звёзд не видно
-        if (!light) stars.forEach { (x, y, s) ->
+        stars.forEach { (x, y, s) ->
             drawCircle(
                 Palette.Ink.copy(alpha = 0.15f + s * 0.45f),
                 radius = 0.6f + s * 1.3f,
@@ -77,15 +80,47 @@ fun CosmicBackground(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Светлая тема — «рассветная туманность»: те же цвета, что ночью, но
+ * размытыми пятнами на светлом — сирень сверху слева, небо справа,
+ * орхидея внизу — и редкие белые искры вместо звёзд.
+ */
+private fun DrawScope.dawnNebula(stars: List<Triple<Float, Float, Float>>) {
+    fun blob(color: Color, alpha: Float, x: Float, y: Float, r: Float) = drawRect(
+        Brush.radialGradient(
+            listOf(color.copy(alpha = alpha), Color.Transparent),
+            center = Offset(size.width * x, size.height * y),
+            radius = size.width * r,
+        )
+    )
+    blob(DawnLilac, 0.55f, 0.08f, 0.06f, 0.95f)
+    blob(DawnSky, 0.30f, 0.98f, 0.48f, 0.85f)
+    blob(DawnOrchid, 0.28f, 0.25f, 0.96f, 1.0f)
+    blob(DawnLilac, 0.25f, 0.85f, 0.92f, 0.6f)
+    // Искры: белые точки с сиреневым ореолом, их немного
+    stars.take(28).forEach { (x, y, s) ->
+        val c = Offset(x * size.width, y * size.height)
+        drawCircle(DawnLilac.copy(alpha = 0.18f * s), radius = 2.5f + s * 3f, center = c)
+        drawCircle(Color.White.copy(alpha = 0.55f + s * 0.4f), radius = 0.7f + s * 1.1f, center = c)
+    }
+}
+
+/** Цвета туманности днём — из той же гаммы, что ночная (см. Palette.Dark). */
+private val DawnLilac = Color(0xFFBC92CD)
+private val DawnOrchid = Color(0xFF844CAD)
+private val DawnSky = Color(0xFF307EC0)
+
 /** Стекло: полупрозрачная сливовая заливка и тонкая сиренево-синяя кромка. */
 fun Modifier.glass(shape: Shape = RoundedCornerShape(22.dp), strong: Boolean = false): Modifier =
     this
         .clip(shape)
         // На светлом фоне стекло — почти белое, иначе карточки сливаются с фоном
-        .background(Palette.Plum.copy(alpha = if (ThemeState.light) (if (strong) 0.95f else 0.72f) else if (strong) 0.7f else 0.38f))
+        .background(Palette.Plum.copy(alpha = if (ThemeState.light) (if (strong) 0.92f else 0.66f) else if (strong) 0.7f else 0.38f))
         .border(
             1.dp,
-            Brush.linearGradient(listOf(Palette.Lilac.copy(alpha = 0.38f), Palette.Sky.copy(alpha = 0.12f))),
+            // Днём кромка — заметнее: матовое стекло на туманности
+            if (ThemeState.light) Brush.linearGradient(listOf(Palette.Lilac.copy(alpha = 0.30f), Palette.Sky.copy(alpha = 0.18f)))
+            else Brush.linearGradient(listOf(Palette.Lilac.copy(alpha = 0.38f), Palette.Sky.copy(alpha = 0.12f))),
             shape,
         )
 

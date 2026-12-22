@@ -199,10 +199,10 @@ fun MediaLibraryScreen(vm: AppViewModel, state: UiState, contentPadding: Padding
                             modifier = Modifier
                                 .size(46.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean)))
+                                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB)))
                                 .clickable { submitted = query.trim() },
                             contentAlignment = Alignment.Center,
-                        ) { Glyph(LineIcon.Search, Palette.Ink, size = 20.dp, description = LineIcon.Search.label) }
+                        ) { Glyph(LineIcon.Search, Palette.OnAccent, size = 20.dp, description = LineIcon.Search.label) }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Chip(t("Популярное"), active = genre == null) { genre = null }
@@ -312,12 +312,12 @@ fun MediaLibraryScreen(vm: AppViewModel, state: UiState, contentPadding: Padding
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean)))
+                        .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB)))
                         .clickable { play(track) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (buffering) CircularProgressIndicator(color = Palette.Ink, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                    else Glyph(if (playing) LineIcon.Pause else LineIcon.Play, Palette.Ink, size = 20.dp)
+                    if (buffering) CircularProgressIndicator(color = Palette.OnAccent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                    else Glyph(if (playing) LineIcon.Pause else LineIcon.Play, Palette.OnAccent, size = 20.dp)
                 }
                 Spacer(Modifier.width(6.dp))
                 Box(

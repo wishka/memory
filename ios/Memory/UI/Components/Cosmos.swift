@@ -3,7 +3,7 @@ import SwiftUI
 /// Фон всех экранов: глубокий тёмно-синий, два размытых свечения —
 /// фиолетовое сверху справа и синее снизу слева — и редкие звёзды.
 /// Звёзды неподвижны и одинаковы при каждом запуске: мерцающий фон
-/// отвлекал бы от ленты. В светлой теме звёзд нет — «рассвет».
+/// отвлекал бы от ленты. В светлой теме — «рассветная туманность».
 struct CosmicBackground: View {
     private static let stars: [(Double, Double, Double)] = {
         var rnd = SeededRandom(42)
@@ -19,6 +19,10 @@ struct CosmicBackground: View {
                 Gradient(colors: [Palette.night, Palette.void, Palette.void]),
                 startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
             ))
+            if light {
+                Self.dawnNebula(context, size)
+                return
+            }
             context.fill(Path(rect), with: .radialGradient(
                 Gradient(colors: [Palette.orchidRGB.opacity(0.32), Palette.orchidRGB.opacity(0)]),
                 center: CGPoint(x: size.width * 0.92, y: size.height * 0.06),
@@ -29,8 +33,6 @@ struct CosmicBackground: View {
                 center: CGPoint(x: size.width * 0.05, y: size.height * 0.88),
                 startRadius: 0, endRadius: size.width
             ))
-            // Днём звёзд не видно
-            if light { return }
             for (x, y, s) in Self.stars {
                 let r = (0.6 + s * 1.3) / 2
                 context.fill(
@@ -41,6 +43,33 @@ struct CosmicBackground: View {
         }
         .ignoresSafeArea()
     }
+
+    /// Светлая тема — «рассветная туманность»: те же цвета, что ночью, но
+    /// размытыми пятнами на светлом — сирень сверху слева, небо справа,
+    /// орхидея внизу — и редкие белые искры вместо звёзд. Как на Android.
+    private static func dawnNebula(_ context: GraphicsContext, _ size: CGSize) {
+        let rect = CGRect(origin: .zero, size: size)
+        func blob(_ c: RGB, _ alpha: Double, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
+            context.fill(Path(rect), with: .radialGradient(
+                Gradient(colors: [c.opacity(alpha), c.opacity(0)]),
+                center: CGPoint(x: size.width * x, y: size.height * y),
+                startRadius: 0, endRadius: size.width * r
+            ))
+        }
+        let lilac = Palette.dark.lilac
+        let orchid = Palette.dark.orchid
+        let sky = Palette.dark.sky
+        blob(lilac, 0.55, 0.08, 0.06, 0.95)
+        blob(sky, 0.30, 0.98, 0.48, 0.85)
+        blob(orchid, 0.28, 0.25, 0.96, 1.0)
+        blob(lilac, 0.25, 0.85, 0.92, 0.6)
+        // Искры: белые точки с сиреневым ореолом, их немного
+        for (x, y, s) in stars.prefix(28) {
+            let c = CGPoint(x: x * size.width, y: y * size.height)
+            context.fill(SplashSky.circle(c, (2.5 + s * 3) / 2), with: .color(lilac.opacity(0.18 * s)))
+            context.fill(SplashSky.circle(c, (0.7 + s * 1.1) / 2), with: .color(.white.opacity(0.55 + s * 0.4)))
+        }
+    }
 }
 
 extension View {
@@ -48,12 +77,15 @@ extension View {
     func glass<S: Shape>(_ shape: S, strong: Bool = false) -> some View {
         self
             // На светлом фоне стекло — почти белое, иначе карточки сливаются с фоном
-            .background(shape.fill(Palette.plumRGB.opacity(ThemeState.shared.light ? (strong ? 0.95 : 0.72) : (strong ? 0.7 : 0.38))))
+            .background(shape.fill(Palette.plumRGB.opacity(ThemeState.shared.light ? (strong ? 0.92 : 0.66) : (strong ? 0.7 : 0.38))))
             .overlay(
                 // Линия в 2pt по контуру, обрезанная формой, — кромка в 1pt внутри
+                // (днём заметнее: матовое стекло на туманности)
                 shape.stroke(
                     LinearGradient(
-                        colors: [Palette.lilacRGB.opacity(0.38), Palette.skyRGB.opacity(0.12)],
+                        colors: ThemeState.shared.light
+                            ? [Palette.lilacRGB.opacity(0.30), Palette.skyRGB.opacity(0.18)]
+                            : [Palette.lilacRGB.opacity(0.38), Palette.skyRGB.opacity(0.12)],
                         startPoint: .topLeading, endPoint: .bottomTrailing
                     ),
                     lineWidth: 2

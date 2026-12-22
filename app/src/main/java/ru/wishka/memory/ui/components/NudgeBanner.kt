@@ -65,7 +65,7 @@ fun NudgeBanner(nudge: Nudge, onOpen: () -> Unit, onDismiss: () -> Unit, modifie
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))),
+                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
             contentAlignment = Alignment.Center,
         ) {
             Glyph(
@@ -78,7 +78,7 @@ fun NudgeBanner(nudge: Nudge, onOpen: () -> Unit, onDismiss: () -> Unit, modifie
                     NudgeKind.Recap -> LineIcon.Award
                     NudgeKind.Prism -> LineIcon.Prism
                 },
-                Palette.Ink, size = 20.dp,
+                Palette.OnAccent, size = 20.dp,
             )
         }
         Spacer(Modifier.width(12.dp))

@@ -254,7 +254,7 @@ internal fun EmojiBadge(emoji: String, size: Int = 44) {
         modifier = Modifier
             .size(size.dp)
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))),
+            .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
         contentAlignment = Alignment.Center,
     ) { Text(emoji, fontSize = (size / 2).sp) }
 }

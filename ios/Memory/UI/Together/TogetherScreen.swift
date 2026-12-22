@@ -279,7 +279,7 @@ struct EmojiBadge: View {
         Text(emoji)
             .font(.system(size: size / 2))
             .frame(width: size, height: size)
-            .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
     }
 }
 

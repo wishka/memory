@@ -15,7 +15,7 @@ private struct ConsentSwitch: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .tint(Palette.orchid)
+        .tint(Palette.accentA)
     }
 }
 

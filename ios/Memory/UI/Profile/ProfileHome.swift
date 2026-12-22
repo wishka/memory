@@ -107,9 +107,9 @@ struct ShowcaseCard: View {
                 }
                 Button { model.openProfileSection(.music) } label: {
                     HStack(spacing: 12) {
-                        Glyph(kind: .music, color: Palette.ink, size: 20)
+                        Glyph(kind: .music, color: Palette.onAccent, size: 20)
                             .frame(width: 40, height: 40)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t("Моя музыка")).textStyle(.title)
                             Group {

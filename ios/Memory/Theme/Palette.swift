@@ -46,6 +46,11 @@ struct PaletteColors {
     let lineAlpha: Double
     let pearlPink: RGB
     let error: RGB
+    /// Градиент главных кнопок и значков-«капель»: от accentA к accentB.
+    let accentA: RGB
+    let accentB: RGB
+    /// Текст и значки на этом градиенте.
+    let onAccent: RGB
 }
 
 /// Палитра Memory — фиолетово-синий космос, та же, что на Android.
@@ -54,8 +59,11 @@ struct PaletteColors {
 /// два служебных: почти чёрный фон и светлый текст с лиловым оттенком —
 /// чистый белый на таком фоне режет глаз.
 ///
-/// Светлая тема — «рассвет» той же гаммы: заливки (кнопки, свои
-/// сообщения, стекло) — пастельные, текст и значки — тёмные. Названия
+/// Светлая тема — «рассветная туманность» той же гаммы: фон светлый, с
+/// сиреневыми и голубыми пятнами туманности; карточки — матовое стекло;
+/// заливки (свои сообщения) — пастельные, текст — тёмный; а главные
+/// кнопки — тот же сочный градиент орхидея → небо, что ночью, с белым
+/// текстом (accentA/accentB/onAccent). Названия
 /// цветов значат одно и то же в обеих темах: ink — текст, mist —
 /// второстепенный текст, orchid/ocean — градиент кнопок, lilac — акцент.
 ///
@@ -76,7 +84,10 @@ enum Palette {
         mist: RGB(0x9C93B8),      // второстепенный текст
         line: RGB(0xBC92CD), lineAlpha: 0.2, // тонкие линии и рамки
         pearlPink: RGB(0xFF9EDE), // удаление и прочее необратимое
-        error: RGB(0xFFB4AB)      // ошибки в формах — читается на тёмном
+        error: RGB(0xFFB4AB),     // ошибки в формах — читается на тёмном
+        accentA: RGB(0x844CAD),   // кнопки — орхидея → океан
+        accentB: RGB(0x195699),
+        onAccent: RGB(0xEDE6F5)
     )
 
     static let light = PaletteColors(
@@ -84,7 +95,7 @@ enum Palette {
         orchid: RGB(0xD7B9F0),    // градиенты и кнопки — пастель
         violet: RGB(0xE6D6F7),    // свои сообщения, заливки
         plum: RGB(0xFFFFFF),      // стекло — белое
-        night: RGB(0xF7F3FD),     // основной фон
+        night: RGB(0xF8F4FD),     // основной фон
         ocean: RGB(0xBDD8F5),     // вторичный акцент — пастель
         sky: RGB(0x2C6CAE),       // ссылки, индикаторы
         void: RGB(0xEDE6F8),      // глубина фона
@@ -92,7 +103,10 @@ enum Palette {
         mist: RGB(0x6A6285),      // второстепенный текст
         line: RGB(0x7A47A8), lineAlpha: 0.2, // линии и рамки
         pearlPink: RGB(0xC0398C), // удаление — насыщеннее, чтобы читалось
-        error: RGB(0xB3266F)      // ошибки в формах — читается на светлом
+        error: RGB(0xB3266F),     // ошибки в формах — читается на светлом
+        accentA: RGB(0x844CAD),   // кнопки — орхидея → небо, сочно, как ночью
+        accentB: RGB(0x2C6CAE),   // чуть глубже неба #307EC0: белый текст читается (контраст ≥ 4.5)
+        onAccent: RGB(0xFFFFFF)
     )
 
     /// Цвета темы, которая действует сейчас.
@@ -120,6 +134,11 @@ enum Palette {
     static var ink: Color { inkRGB.color }         // основной текст
     static var mist: Color { mistRGB.color }       // второстепенный текст
     static var line: Color { current.line.opacity(current.lineAlpha) } // тонкие линии и рамки
+
+    /// Градиент главных кнопок и текст на нём.
+    static var accentA: Color { current.accentA.color }
+    static var accentB: Color { current.accentB.color }
+    static var onAccent: Color { current.onAccent.color }
 
     /// Ошибки в формах — мягкий розово-красный на тёмном, насыщенный на светлом.
     static var error: Color { current.error.color }

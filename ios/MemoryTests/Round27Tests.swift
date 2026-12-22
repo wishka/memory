@@ -165,3 +165,37 @@ final class Round32Tests: XCTestCase {
         XCTAssertEqual(before + 1, model.state.findPost(post.id)?.comments)
     }
 }
+
+/// Светлая тема «Рассветная туманность»: главные кнопки днём — сочный
+/// градиент с белым текстом; ночью всё как было. Как Round33Test на Android.
+final class Round33Tests: XCTestCase {
+    private func luminance(_ c: RGB) -> Double {
+        func ch(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+    }
+
+    private func contrast(_ a: RGB, _ b: RGB) -> Double {
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    func testDawnButtonsAreReadable() {
+        let p = Palette.light
+        XCTAssertGreaterThanOrEqual(contrast(p.onAccent, p.accentA), 4.5)
+        XCTAssertGreaterThanOrEqual(contrast(p.onAccent, p.accentB), 4.5)
+        XCTAssertEqual(RGB(0xFFFFFF), p.onAccent)
+    }
+
+    func testNightButtonsUnchanged() {
+        let p = Palette.dark
+        XCTAssertEqual(p.orchid, p.accentA)
+        XCTAssertEqual(p.ocean, p.accentB)
+        XCTAssertEqual(p.ink, p.onAccent)
+    }
+
+    func testDawnTextReadsOnBackground() {
+        let p = Palette.light
+        XCTAssertGreaterThanOrEqual(contrast(p.ink, p.night), 7)
+        XCTAssertGreaterThanOrEqual(contrast(p.mist, p.night), 4.5)
+    }
+}

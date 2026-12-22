@@ -111,10 +111,10 @@ fun BottomBar(selected: Tab, unread: Int, onSelect: (Tab) -> Unit, modifier: Mod
                                 .align(Alignment.TopEnd)
                                 .padding(start = 18.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Sky)))
+                                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.Sky)))
                                 .padding(horizontal = 5.dp, vertical = 1.dp),
                         ) {
-                            Text("$unread", color = Palette.Ink, fontSize = 10.sp)
+                            Text("$unread", color = Palette.OnAccent, fontSize = 10.sp)
                         }
                     }
                 }

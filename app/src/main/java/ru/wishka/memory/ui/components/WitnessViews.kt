@@ -76,15 +76,15 @@ fun CompanionsPicker(friends: List<User>, selected: List<Int>, onChange: (List<I
                     Box(
                         Modifier
                             .clip(CircleShape)
-                            .then(if (on) Modifier.border(2.dp, Palette.Orchid, CircleShape) else Modifier)
+                            .then(if (on) Modifier.border(2.dp, Palette.AccentA, CircleShape) else Modifier)
                             .padding(2.dp),
                     ) {
                         Avatar(f, size = 40.dp)
                         if (on) {
                             Box(
-                                Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape).background(Palette.Orchid),
+                                Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape).background(Palette.AccentA),
                                 contentAlignment = Alignment.Center,
-                            ) { Text("✓", fontSize = 10.sp, color = Palette.Ink) }
+                            ) { Text("✓", fontSize = 10.sp, color = Palette.OnAccent) }
                         }
                     }
                     Text(

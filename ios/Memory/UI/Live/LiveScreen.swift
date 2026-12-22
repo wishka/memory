@@ -104,7 +104,7 @@ struct LiveStartDialog: View {
             Toggle(isOn: $friendsOnly) {
                 Text(t("Только для друзей")).textStyle(.body)
             }
-            .tint(Palette.orchid)
+            .tint(Palette.accentA)
             Text(t("Друзья получат уведомление. Эфир не сохраняется — он есть, пока идёт."))
                 .textStyle(.bodySmall, Palette.mist)
                 .fixedSize(horizontal: false, vertical: true)

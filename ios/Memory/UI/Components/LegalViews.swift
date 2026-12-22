@@ -291,7 +291,7 @@ struct ReportDialog: View {
                             Text(target.authorName.isEmpty ? t("Заблокировать автора") : tf("Заблокировать: %s", target.authorName))
                                 .textStyle(.body)
                         }
-                        .tint(Palette.orchid)
+                        .tint(Palette.accentA)
                         .padding(.top, 8)
                     }
                     Button { rules = .community } label: {

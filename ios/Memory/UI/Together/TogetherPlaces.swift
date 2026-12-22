@@ -64,7 +64,7 @@ struct TogetherMap: View {
                     .frame(width: 34, height: 34)
                     .background(
                         Circle().fill(pin.mine
-                            ? LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            ? LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)
                             : LinearGradient(colors: [Palette.night, Palette.void], startPoint: .top, endPoint: .bottom))
                     )
                     .overlay(Circle().stroke(Palette.lilac, lineWidth: 1.5))

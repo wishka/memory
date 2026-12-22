@@ -172,10 +172,10 @@ struct ActivityBell: View {
             if unread > 0 {
                 Text(unread > 99 ? "99+" : "\(unread)")
                     .font(.custom(Fonts.interMedium, size: 10))
-                    .foregroundStyle(Palette.ink)
+                    .foregroundStyle(Palette.onAccent)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(Capsule().fill(Palette.orchid))
+                    .background(Capsule().fill(Palette.accentA))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

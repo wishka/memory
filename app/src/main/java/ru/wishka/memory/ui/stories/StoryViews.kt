@@ -215,9 +215,9 @@ private fun RingItem(
             ) { Avatar(user, size = 54.dp) }
             if (plus) {
                 Box(
-                    Modifier.size(20.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))),
+                    Modifier.size(20.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
                     contentAlignment = Alignment.Center,
-                ) { Text("+", color = Palette.Ink, fontSize = 14.sp) }
+                ) { Text("+", color = Palette.OnAccent, fontSize = 14.sp) }
             }
         }
         Text(title, style = MaterialTheme.typography.labelLarge, color = Palette.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))

@@ -415,12 +415,12 @@ struct ChatScreen: View {
                     }
                 }
             } label: {
-                Glyph(kind: canSend ? .send : .mic, color: Palette.ink)
+                Glyph(kind: canSend ? .send : .mic, color: canSend ? Palette.onAccent : Palette.ink)
                     .frame(width: 50, height: 50)
                     .background(
                         Circle().fill(
                             canSend
-                                ? LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                ? LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)
                                 : LinearGradient(colors: [Palette.violet, Palette.plum], startPoint: .top, endPoint: .bottom)
                         )
                     )

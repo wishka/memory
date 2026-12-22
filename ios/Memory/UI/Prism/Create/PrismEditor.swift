@@ -543,7 +543,7 @@ private struct TrimSlider: View {
                 Capsule().fill(Palette.plum.opacity(0.8)).frame(height: 6)
                     .padding(.horizontal, thumb / 2)
                 Capsule()
-                    .fill(LinearGradient(colors: [Palette.orchid, Palette.sky], startPoint: .leading, endPoint: .trailing))
+                    .fill(LinearGradient(colors: [Palette.accentA, Palette.sky], startPoint: .leading, endPoint: .trailing))
                     .frame(width: max(0, x1 - x0), height: 6)
                     .offset(x: x0 + thumb / 2)
                 handle.offset(x: x0).gesture(drag(track: track, low: true))

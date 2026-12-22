@@ -23,7 +23,7 @@ struct PlaceBubble: View {
             VStack(alignment: .leading, spacing: 0) {
                 Map(initialPosition: place.region(700), interactionModes: []) {
                     Marker(place.title.isEmpty ? t("Место") : place.title, coordinate: place.coordinate)
-                        .tint(Palette.orchid)
+                        .tint(Palette.accentA)
                 }
                 .mapStyle(.standard(pointsOfInterest: .excludingAll))
                 .environment(\.colorScheme, .dark)
@@ -58,7 +58,7 @@ struct PlaceViewer: View {
         ZStack(alignment: .top) {
             Map(initialPosition: place.region(500)) {
                 Marker(place.title.isEmpty ? t("Место") : place.title, coordinate: place.coordinate)
-                    .tint(Palette.orchid)
+                    .tint(Palette.accentA)
                 UserAnnotation()
             }
             .mapStyle(.standard(pointsOfInterest: .excludingAll))

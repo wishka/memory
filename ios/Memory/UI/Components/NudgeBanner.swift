@@ -21,9 +21,9 @@ struct NudgeBanner: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Glyph(kind: icon, color: Palette.ink, size: 20)
+            Glyph(kind: icon, color: Palette.onAccent, size: 20)
                 .frame(width: 40, height: 40)
-                .background(Circle().fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(nudge.title).textStyle(.labelLarge, Palette.lilac).lineLimit(1)
                 Text(nudge.text).textStyle(.bodySmall).lineLimit(3).fixedSize(horizontal: false, vertical: true)

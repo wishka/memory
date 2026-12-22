@@ -179,9 +179,9 @@ fun ShowcaseCard(vm: AppViewModel, state: UiState) {
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean))),
+                        .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
                     contentAlignment = Alignment.Center,
-                ) { Glyph(LineIcon.Music, Palette.Ink, size = 20.dp) }
+                ) { Glyph(LineIcon.Music, Palette.OnAccent, size = 20.dp) }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     val last = state.tracks.firstOrNull()

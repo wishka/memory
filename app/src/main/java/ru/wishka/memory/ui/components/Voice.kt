@@ -214,10 +214,10 @@ fun VoiceBubble(file: Attachment, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean)))
+                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB)))
                 .clickable { val p = obtain(); if (p.isPlaying) p.pause() else p.play() },
             contentAlignment = Alignment.Center,
-        ) { Glyph(if (playing) LineIcon.Pause else LineIcon.Play, Palette.Ink, size = 18.dp, description = (if (playing) LineIcon.Pause else LineIcon.Play).label) }
+        ) { Glyph(if (playing) LineIcon.Pause else LineIcon.Play, Palette.OnAccent, size = 18.dp, description = (if (playing) LineIcon.Pause else LineIcon.Play).label) }
         Spacer(Modifier.width(10.dp))
         Waveform(
             file.waveform, progress, Palette.Ink,
@@ -283,9 +283,9 @@ fun RecordingBar(elapsedMs: Long, levels: List<Int>, onCancel: () -> Unit, onSen
             modifier = Modifier
                 .size(50.dp)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Palette.Orchid, Palette.Ocean)))
+                .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB)))
                 .clickable(onClick = onSend),
             contentAlignment = Alignment.Center,
-        ) { Glyph(LineIcon.Send, Palette.Ink, description = LineIcon.Send.label) }
+        ) { Glyph(LineIcon.Send, Palette.OnAccent, description = LineIcon.Send.label) }
     }
 }

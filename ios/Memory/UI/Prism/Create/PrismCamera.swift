@@ -471,7 +471,7 @@ struct PrismCamera: View {
                         .rotationEffect(.degrees(-90))
                 }
                 RoundedRectangle(cornerRadius: active ? 8 : 31, style: .continuous)
-                    .fill(LinearGradient(colors: [Palette.orchid, Palette.ocean], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: active ? 30 : 62, height: active ? 30 : 62)
             }
             .frame(width: 84, height: 84)

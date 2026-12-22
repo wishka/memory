@@ -1322,7 +1322,7 @@ private struct SwitchRow: View {
         Toggle(isOn: Binding(get: { isOn }, set: onChange)) {
             Text(t(title)).textStyle(.body, enabled ? Palette.ink : Palette.mist)
         }
-        .tint(Palette.orchid)
+        .tint(Palette.accentA)
         .disabled(!enabled)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
