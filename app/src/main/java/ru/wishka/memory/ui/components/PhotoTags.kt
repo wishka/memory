@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -147,7 +146,7 @@ fun PhotoTagEditor(attachment: Attachment, friends: List<User>, onDone: (List<Ph
     point?.let { (x, y) ->
         val already = tags.map { it.userId }.toSet()
         val choices = friends.filter { it.id !in already }
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { point = null },
             containerColor = Palette.Night,
             title = { Text(t("Кто это?"), color = Palette.Ink) },

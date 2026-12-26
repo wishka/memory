@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +28,7 @@ import ru.wishka.memory.ui.components.Glyph
 import ru.wishka.memory.ui.components.LineIcon
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Подпись под именем собеседника: «🔒 шифрование · ⏱ 1 день». "" — ничего не включено. */
 fun secretStatus(chat: Chat): String = listOfNotNull(
@@ -67,7 +67,7 @@ fun SecretBanner(chat: Chat, onOpen: () -> Unit) {
  */
 @Composable
 fun SafetyNumberDialog(chat: Chat, number: String, onVerify: (Boolean) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Код безопасности"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -96,7 +96,7 @@ fun SafetyNumberDialog(chat: Chat, number: String, onVerify: (Boolean) -> Unit, 
 /** Выбор срока исчезающих сообщений. */
 @Composable
 fun DisappearDialog(current: Disappear, onPick: (Disappear) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Исчезающие сообщения"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

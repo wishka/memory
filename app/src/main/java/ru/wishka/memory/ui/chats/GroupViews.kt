@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -50,6 +49,7 @@ import ru.wishka.memory.ui.components.MemoryMenu
 import ru.wishka.memory.ui.components.MenuRow
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Выбор друзей галочками: для новой группы и «Добавить участников». */
 @Composable
@@ -80,7 +80,7 @@ private fun FriendPicker(people: List<User>, chosen: Set<Int>, onToggle: (Int) -
 fun NewGroupDialog(vm: AppViewModel, state: UiState, onDismiss: () -> Unit) {
     var title by rememberSaveable { mutableStateOf("") }
     var chosen by remember { mutableStateOf(setOf<Int>()) }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Новая группа"), color = Palette.Ink) },
@@ -136,7 +136,7 @@ fun GroupInfoSheet(vm: AppViewModel, state: UiState, chat: Chat, onDismiss: () -
     }
     if (adding) {
         var chosen by remember { mutableStateOf(setOf<Int>()) }
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { adding = false },
             containerColor = Palette.Night,
             title = { Text(t("Добавить участников"), color = Palette.Ink) },
@@ -146,7 +146,7 @@ fun GroupInfoSheet(vm: AppViewModel, state: UiState, chat: Chat, onDismiss: () -
         )
     }
     if (confirmLeave) {
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { confirmLeave = false },
             containerColor = Palette.Night,
             title = { Text(t("Выйти из группы?"), color = Palette.Ink) },

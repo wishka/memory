@@ -13,7 +13,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -57,32 +60,48 @@ fun GlassField(
     )
 }
 
-/** Кнопка-капсула с градиентом сирень → синий. */
+/**
+ * Кнопка-капсула с градиентом — главное действие экрана. Подпись — как
+ * пишется («Вступить»), не капслоком: так спокойнее и читается легче.
+ * Нажатие чуть утапливает кнопку.
+ */
 @Composable
 fun GlowButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
         modifier = modifier
+            .pressScale(press)
             .alpha(if (enabled) 1f else 0.4f)
             .clip(RoundedCornerShape(50))
             .background(Brush.horizontalGradient(listOf(Palette.AccentA, Palette.AccentB)))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .clickable(interactionSource = press, indication = androidx.compose.material3.ripple(), enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 9.dp),
     ) {
-        Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.OnAccent)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = Palette.OnAccent, maxLines = 1)
     }
 }
 
 /** Тихая кнопка: только тонкая рамка. */
 @Composable
 fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
         modifier = modifier
+            .pressScale(press)
             .glass(RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .clickable(interactionSource = press, indication = androidx.compose.material3.ripple(), onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 9.dp),
     ) {
-        Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.Lilac)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = Palette.Lilac, maxLines = 1)
     }
+}
+
+/** Пока палец на кнопке — она чуть меньше (0.96), отпустили — плавно обратно. */
+@Composable
+fun Modifier.pressScale(source: androidx.compose.foundation.interaction.InteractionSource): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.96f else 1f, label = "press")
+    return this.graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
 /**

@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,6 +72,7 @@ import ru.wishka.memory.ui.components.ScreenTitle
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.theme.Palette
 import java.io.File
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /**
  * «Моя музыка»: свои треки и плейлисты. Файлы хранятся только на этом
@@ -212,7 +212,7 @@ fun MusicScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues)
 
     if (creating || naming != null) {
         var name by remember { mutableStateOf(naming?.name ?: "") }
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { creating = false; naming = null },
             containerColor = Palette.Night,
             title = { Text(if (naming != null) t("Название плейлиста") else t("Новый плейлист"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

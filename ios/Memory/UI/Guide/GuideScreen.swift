@@ -353,7 +353,10 @@ struct GuideFeedCard: View {
     var body: some View {
         GlassCard {
             HStack(alignment: .top, spacing: 14) {
-                GuideEmojiBadge(emoji: "🧭")
+                // В ленте — свой значок, не эмодзи: рядом с линейными значками записи он смотрится ровнее
+                Glyph(kind: .info, color: Palette.onAccent, size: 22)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .topLeading, endPoint: .bottomTrailing)))
                 VStack(alignment: .leading, spacing: 8) {
                     Text(t("Гид по Memory")).textStyle(.title)
                     Text(t("Как здесь всё устроено — коротко и по шагам: записи, PRISM, группы, витрины, друзья."))

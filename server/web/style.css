@@ -80,6 +80,10 @@ input[type=checkbox] { width: auto; accent-color: var(--lilac); }
 input[type=datetime-local] { width: auto; }
 button, .button { font: inherit; cursor: pointer; border-radius: 999px; border: 1px solid transparent; padding: 9px 18px; display: inline-flex; align-items: center; gap: 6px; }
 button:disabled { opacity: .55; cursor: default; }
+/* Нажатие чуть утапливает кнопку — как в приложении */
+button, .button { transition: transform .12s ease, filter .12s ease, border-color .12s ease; }
+button:active:not(:disabled), .button:active { transform: scale(.97); }
+@media (prefers-reduced-motion: reduce) { button, .button { transition: none; } button:active:not(:disabled), .button:active { transform: none; } }
 .primary { background: linear-gradient(135deg, var(--accent-a), var(--accent-b)); color: var(--on-accent); font-weight: 600; }
 .primary:hover { text-decoration: none; filter: brightness(1.05); }
 .ghost { background: transparent; color: var(--ink); border-color: var(--line); }

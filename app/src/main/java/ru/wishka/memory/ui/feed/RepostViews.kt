@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -54,6 +53,7 @@ import ru.wishka.memory.ui.components.MentionSuggestions
 import ru.wishka.memory.ui.components.PostRefCard
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** «📍 Кофейня у моря» под шапкой записи. Нажатие — карта. */
 @Composable
@@ -95,7 +95,7 @@ fun TaggedLine(userIds: List<Int>, onOpen: () -> Unit) {
 /** Кто отмечен на фото — нажатие открывает страницу человека. */
 @Composable
 fun TaggedDialog(userIds: List<Int>, onPerson: (Int) -> Unit, meId: Int? = null, onUntagMe: () -> Unit = {}, onClose: () -> Unit) {
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onClose,
         containerColor = Palette.Night,
         title = { Text(t("Отмечены на фото"), color = Palette.Ink) },

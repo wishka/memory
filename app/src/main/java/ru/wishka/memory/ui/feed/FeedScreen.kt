@@ -395,7 +395,8 @@ fun PostCard(
                     )
                 }
                 }
-                if (friend != null) FriendButton(friend, post.author.name, onFriend)
+                // Уже друзья — метка не нужна: в ленте друзей она была на каждой записи
+                if (friend != null && friend != ru.wishka.memory.ui.FriendState.Friends) FriendButton(friend, post.author.name, onFriend)
                 if (menu != null || onReport != null || links != null || onWhy != null) {
                     Box {
                         Box(

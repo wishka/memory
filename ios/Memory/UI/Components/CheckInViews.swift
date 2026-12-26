@@ -330,7 +330,7 @@ struct CompanionsPicker: View {
                                             .padding(2)
                                             .overlay(Circle().stroke(on ? Palette.accentA : Color.clear, lineWidth: 2))
                                         if on {
-                                            Text("✓").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.onAccent)
+                                            Glyph(kind: .check, color: Palette.onAccent, size: 11)
                                                 .frame(width: 16, height: 16).background(Circle().fill(Palette.accentA))
                                         }
                                     }

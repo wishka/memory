@@ -42,11 +42,11 @@ import ru.wishka.memory.ui.theme.Palette
  * Нижняя панель: парящая «капсула» с шестью вкладками —
  * Лента · Истории · PRISM · Чаты · Группы · Профиль.
  *
- * Почти непрозрачная: под ней прокручивается лента, и сквозь слишком
- * прозрачное стекло текст записей мешал читать значки. Подпись видна
- * только у выбранной вкладки — шесть подписей на узком экране не
- * помещаются, а значки и так узнаваемы. Выбранная вкладка светится сиренью, под ней
- * короткая светящаяся черта. На «Чатах» — счётчик непрочитанных.
+ * Непрозрачная: под ней прокручивается лента, и сквозь стекло текст
+ * записей мешал читать значки. Подписей нет — семь подписей на узком
+ * экране не помещались («ИСТОРИ…»), а значки и так узнаваемы; название
+ * вкладки читает диктор. Выбранная вкладка светится сиренью, под ней —
+ * короткая черта. На «Чатах» — счётчик непрочитанных.
  */
 @Composable
 fun BottomBar(selected: Tab, unread: Int, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
@@ -55,9 +55,9 @@ fun BottomBar(selected: Tab, unread: Int, onSelect: (Tab) -> Unit, modifier: Mod
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .clip(RoundedCornerShape(28.dp))
-            .background(Palette.Night.copy(alpha = 0.92f))
+            .background(Palette.Night)
             .glass(RoundedCornerShape(28.dp), strong = true)
-            .height(68.dp),
+            .height(60.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -117,15 +117,6 @@ fun BottomBar(selected: Tab, unread: Int, onSelect: (Tab) -> Unit, modifier: Mod
                             Text("$unread", color = Palette.OnAccent, fontSize = 10.sp)
                         }
                     }
-                }
-                if (active) {
-                    Text(
-                        tab.title.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tint,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
                 }
                 Box(
                     modifier = Modifier

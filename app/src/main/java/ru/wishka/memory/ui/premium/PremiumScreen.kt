@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +58,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Значок «PLUS» у премиум-вещей: сиренево-голубая плашка. */
 @Composable
@@ -238,7 +238,7 @@ fun PremiumScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValue
     confirm?.let { what ->
         val tier = PlanTier.of(what)
         val cancel = what == "cancel"
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { confirm = null },
             containerColor = Palette.Night,
             title = {

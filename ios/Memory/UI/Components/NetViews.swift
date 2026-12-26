@@ -20,30 +20,49 @@ extension EnvironmentValues {
     }
 }
 
-/// Полоска сверху: «Нет сети» / «Сервер не отвечает» и сколько ждёт отправки.
+/// Значок сверху: «Нет сети» / «Нет связи с сервером» и сколько ждёт
+/// отправки. Сначала — короткая строка, через несколько секунд
+/// сворачивается в точку со счётчиком, чтобы не закрывать заголовок
+/// экрана; нажатие снова разворачивает. Как на Android.
 struct NetBanner: View {
     let status: NetStatus
     let waiting: Int
+    @State private var expanded = true
 
     private var text: String {
-        let base: String = status == .offline ? t("Нет сети — показываем сохранённое") : t("Сервер не отвечает — попробуем ещё")
+        let base: String = status == .offline ? t("Нет сети") : t("Нет связи с сервером")
         if waiting <= 0 { return base }
-        let tail: String = tf("ждут отправки: %s", waiting)
+        let tail: String = tf("в очереди: %s", waiting)
         return base + " · " + tail
     }
 
     var body: some View {
         if status != .online {
             let dot: Color = status == .offline ? Palette.pearlPink : Palette.sky
-            HStack(spacing: 8) {
-                Circle().fill(dot).frame(width: 8, height: 8)
-                Text(text).textStyle(.labelLarge, Palette.ink)
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: expanded ? 7 : 5) {
+                    Circle().fill(dot).frame(width: 7, height: 7)
+                    if expanded {
+                        Text(text).font(.custom(Fonts.interRegular, size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
+                    } else if waiting > 0 {
+                        Text("\(waiting)").font(.custom(Fonts.interRegular, size: 13)).foregroundStyle(Palette.mist)
+                    }
+                }
+                .padding(.horizontal, expanded ? 12 : 8)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Palette.void.opacity(0.9)))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(Palette.void.opacity(0.85)))
-            .accessibilityElement(children: .combine)
+            .buttonStyle(.plain)
+            .accessibilityLabel(text)
             .accessibilityAddTraits(.updatesFrequently)
+            .task(id: "\(status)-\(expanded)") {
+                guard expanded else { return }
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.2)) { expanded = false } }
+            }
+            .onChange(of: status) { _, _ in expanded = true }
         }
     }
 }

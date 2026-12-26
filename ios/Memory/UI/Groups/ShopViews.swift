@@ -453,8 +453,8 @@ struct ProductEditor: View {
                         PhotosPicker(selection: $pickerItems, maxSelectionCount: remaining, matching: .images) {
                             HStack(spacing: 8) {
                                 if loading { ProgressView().tint(Palette.lilac) }
-                                Text((photos.isEmpty ? t("Добавить фото") : t("Ещё фото")).uppercased())
-                                    .textStyle(.label, Palette.lilac)
+                                Text(photos.isEmpty ? t("Добавить фото") : t("Ещё фото"))
+                                    .textStyle(.labelLarge, Palette.lilac)
                                     .lineLimit(1)
                             }
                             .padding(.horizontal, 20)

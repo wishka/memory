@@ -461,7 +461,7 @@ fun PeopleRows(vm: AppViewModel, state: UiState) {
                             modifier = Modifier.width(84.dp).clip(RoundedCornerShape(14.dp)).clickable { vm.openGroup(group.id) },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            GroupCover(group, Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)))
+                            ru.wishka.memory.ui.components.GroupThumb(group, Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)))
                             Spacer(Modifier.height(6.dp))
                             Text(group.name, style = MaterialTheme.typography.labelLarge, color = Palette.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }

@@ -24,7 +24,6 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
@@ -63,6 +62,7 @@ import ru.wishka.memory.ui.components.LikeHeart
 import ru.wishka.memory.ui.components.LineIcon
 import ru.wishka.memory.ui.components.compact
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /**
  * Вкладка PRISM: короткие вертикальные ролики во весь экран, листаются
@@ -132,7 +132,7 @@ fun PrismScreen(vm: AppViewModel, state: UiState, contentPadding: PaddingValues)
     }
 
     confirmDelete?.let { prism ->
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { confirmDelete = null },
             containerColor = Palette.Night,
             title = { Text(t("Удалить ролик?"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -285,10 +285,12 @@ private fun PrismPage(
                 LikeHeart(prism.liked, Palette.Ink, size = 30.dp)
             }
             SideButton(LineIcon.Comment, compact(prism.comments), onComments)
-            SideButton(LineIcon.Share, t("Поделиться"), onShare)
-            SideButton(if (prism.saved) LineIcon.BookmarkFilled else LineIcon.Bookmark, if (prism.saved) t("В закладках") else t("Сохранить"), onSave)
-            if (mine) SideButton(LineIcon.Trash, t("Удалить"), onDelete)
-            if (onReport != null) SideButton(LineIcon.Flag, t("Пожаловаться"), onReport)
+            // Действия без чисел — только значки (подписи не помещались и обрезались);
+            // название читает диктор
+            SideButton(LineIcon.Share, t("Поделиться"), onShare, showLabel = false)
+            SideButton(if (prism.saved) LineIcon.BookmarkFilled else LineIcon.Bookmark, if (prism.saved) t("В закладках") else t("Сохранить"), onSave, showLabel = false)
+            if (mine) SideButton(LineIcon.Trash, t("Удалить"), onDelete, showLabel = false)
+            if (onReport != null) SideButton(LineIcon.Flag, t("Пожаловаться"), onReport, showLabel = false)
         }
 
         // Автор, подпись и музыка
@@ -308,7 +310,7 @@ private fun PrismPage(
                     Text(prism.author.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
                 }
                 Spacer(Modifier.width(10.dp))
-                if (friend != null) FriendButton(friend, prism.author.name, onFriend)
+                if (friend != null && friend != ru.wishka.memory.ui.FriendState.Friends) FriendButton(friend, prism.author.name, onFriend)
             }
             ru.wishka.memory.ui.components.RichText(prism.caption)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -327,17 +329,23 @@ private fun PrismPage(
 }
 
 @Composable
-private fun SideButton(icon: LineIcon, label: String, onClick: (() -> Unit)?, iconContent: (@Composable () -> Unit)? = null) {
+private fun SideButton(
+    icon: LineIcon,
+    label: String,
+    onClick: (() -> Unit)?,
+    showLabel: Boolean = true,
+    iconContent: (@Composable () -> Unit)? = null,
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(14.dp))
             .then(if (onClick != null) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick) else Modifier)
             // «Нравится, 1,2 тыс.», «Комментарии, 40», «Поделиться»
             .semantics(mergeDescendants = true) { contentDescription = if (icon.label == label) label else icon.label + ", " + label }
             .padding(4.dp),
     ) {
-        if (iconContent != null) iconContent() else Glyph(icon, Palette.Ink, size = 30.dp)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Palette.Ink, modifier = Modifier.padding(top = 2.dp))
+        if (iconContent != null) iconContent() else Glyph(icon, Palette.Ink, size = 28.dp)
+        if (showLabel) Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Ink, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
     }
 }

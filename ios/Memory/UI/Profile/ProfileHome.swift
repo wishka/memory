@@ -406,7 +406,7 @@ struct PeopleRows: View {
                                 ForEach(state.myGroups) { group in
                                     Button { model.openGroup(group.id) } label: {
                                         VStack(spacing: 6) {
-                                            GroupCover(group: group, maxPixel: 240)
+                                            GroupThumb(group: group)
                                                 .frame(width: 72, height: 72)
                                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                                             Text(group.name).textStyle(.labelLarge).lineLimit(1)

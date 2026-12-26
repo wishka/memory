@@ -44,7 +44,9 @@ struct GlassField: View {
     }
 }
 
-/// Кнопка-капсула с градиентом орхидея → синий.
+/// Кнопка-капсула с градиентом — главное действие экрана. Подпись — как
+/// пишется («Вступить»), не капслоком: так спокойнее и читается легче.
+/// Нажатие чуть утапливает кнопку. Как на Android.
 struct GlowButton: View {
     let title: String
     var enabled: Bool = true
@@ -53,19 +55,28 @@ struct GlowButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title.uppercased())
-                .textStyle(.label, Palette.onAccent)
+            Text(title)
+                .textStyle(.labelLarge, Palette.onAccent)
                 .lineLimit(1)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
                 .frame(maxWidth: fullWidth ? .infinity : nil)
                 .background(
                     Capsule().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .leading, endPoint: .trailing))
                 )
                 .opacity(enabled ? 1 : 0.4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScale())
         .disabled(!enabled)
+    }
+}
+
+/// Пока палец на кнопке — она чуть меньше (0.96), отпустили — плавно обратно.
+struct PressScale: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -76,14 +87,14 @@ struct GhostButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title.uppercased())
-                .textStyle(.label, Palette.lilac)
+            Text(title)
+                .textStyle(.labelLarge, Palette.lilac)
                 .lineLimit(1)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
                 .glass(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScale())
     }
 }
 

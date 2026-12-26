@@ -34,7 +34,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -86,6 +85,7 @@ import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.components.label
 import ru.wishka.memory.ui.settings.MemorySwitch
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Ведущий эфира: я или друг из демо-данных. */
 private fun host(state: UiState, live: LiveStream): User =
@@ -160,7 +160,7 @@ fun LiveStartDialog(vm: AppViewModel) {
     var title by rememberSaveable { mutableStateOf("") }
     var friendsOnly by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = vm::closeLiveStart,
         containerColor = Palette.Night,
         title = { Text(t("Прямой эфир"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -280,7 +280,7 @@ fun LiveScreen(vm: AppViewModel, state: UiState, live: LiveStream) {
     }
 
     if (state.confirmEndLive && mine) {
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = vm::cancelEndLive,
             containerColor = Palette.Night,
             title = { Text(t("Закончить эфир?"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -339,7 +339,7 @@ private fun LiveInput(vm: AppViewModel, mine: Boolean) {
 /** Итог своего эфира. */
 @Composable
 fun LiveSummaryDialog(vm: AppViewModel, live: LiveStream) {
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = vm::dismissLiveSummary,
         containerColor = Palette.Night,
         title = { Text(t("Эфир закончен"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

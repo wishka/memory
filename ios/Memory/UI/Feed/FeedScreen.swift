@@ -415,7 +415,8 @@ struct PostCard: View {
                 HStack(spacing: 8) {
                     author
                     Spacer(minLength: 0)
-                    if let friend {
+                    // Уже друзья — метка не нужна: в ленте друзей она была на каждой записи
+                    if let friend, friend != .friends {
                         FriendButton(state: friend, name: post.author.name, onToggle: onFriend)
                     }
                     if !menu.isEmpty || onReport != nil || links != nil {
