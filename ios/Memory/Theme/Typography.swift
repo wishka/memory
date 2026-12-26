@@ -56,7 +56,7 @@ enum TextStyle {
         case .body: return 16
         case .bodySmall: return 14
         case .labelLarge: return 14
-        case .label: return 10
+        case .label: return 11
         }
     }
 
@@ -79,7 +79,7 @@ enum TextStyle {
         case .display: em = 0.06
         case .headline: em = 0.04
         case .labelLarge: em = 0.02
-        case .label: em = 0.14
+        case .label: em = 0.08
         default: em = 0
         }
         return baseSize * CGFloat(L10n.shared.textScale) * em

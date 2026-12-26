@@ -25,7 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +68,7 @@ import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.components.rememberMediaPicker
 import ru.wishka.memory.ui.settings.MemorySwitch
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Цвет группы как Color. */
 val GroupAccent.color: Color get() = Color(argb)
@@ -272,7 +272,7 @@ fun ProductSheet(
         }
     }
     if (confirmDelete) {
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { confirmDelete = false },
             containerColor = Palette.Night,
             title = { Text(t("Убрать товар из витрины?"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

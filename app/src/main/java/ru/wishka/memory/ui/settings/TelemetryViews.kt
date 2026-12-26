@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +28,7 @@ import ru.wishka.memory.ui.components.FadeLine
 import ru.wishka.memory.ui.components.GhostButton
 import ru.wishka.memory.ui.components.GlassCard
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Переключатель с заголовком и пояснением. */
 @Composable
@@ -113,7 +113,7 @@ fun TelemetryConsentDialog(onDone: () -> Unit) {
     val context = LocalContext.current
     var crashes by remember { mutableStateOf(false) }
     var usage by remember { mutableStateOf(false) }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = {},
         containerColor = Palette.Night,
         title = { Text(t("Помочь сделать Memory лучше?"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

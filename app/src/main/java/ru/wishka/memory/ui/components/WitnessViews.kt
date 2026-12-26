@@ -84,7 +84,7 @@ fun CompanionsPicker(friends: List<User>, selected: List<Int>, onChange: (List<I
                             Box(
                                 Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape).background(Palette.AccentA),
                                 contentAlignment = Alignment.Center,
-                            ) { Text("✓", fontSize = 10.sp, color = Palette.OnAccent) }
+                            ) { Glyph(LineIcon.Check, Palette.OnAccent, size = 11.dp) }
                         }
                     }
                     Text(

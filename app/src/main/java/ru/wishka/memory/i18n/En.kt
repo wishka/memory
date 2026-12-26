@@ -2274,4 +2274,7 @@ val EN: Map<String, String> = hashMapOf(
     "Масштаб — двигайте фото пальцем, двумя пальцами — увеличить" to "Zoom — drag the photo with a finger, pinch with two to zoom",
     "Объект с фото вырезается сам — человек, питомец, предмет. Двигайте его пальцем, двумя пальцами — увеличить или уменьшить. Добавьте контур или блеск и движение ниже." to "The object is cut out of the photo automatically — a person, pet or thing. Drag it with a finger, pinch with two to resize. Add an outline or glow and motion below.",
     "Фото, видео или GIF" to "Photo, video or GIF",
+    "Ваша" to "Yours",
+    "Нет связи с сервером" to "Can't reach the server",
+    "в очереди: %s" to "queued: %s",
 )

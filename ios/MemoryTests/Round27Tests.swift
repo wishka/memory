@@ -198,4 +198,13 @@ final class Round33Tests: XCTestCase {
         XCTAssertGreaterThanOrEqual(contrast(p.ink, p.night), 7)
         XCTAssertGreaterThanOrEqual(contrast(p.mist, p.night), 4.5)
     }
+
+    func testGroupMonogram() {
+        XCTAssertEqual("Н", GroupMonogram.letter("ночное небо"))
+        XCTAssertEqual("3", GroupMonogram.letter("«3 дня в горах»"))
+        XCTAssertEqual("·", GroupMonogram.letter("…"))
+        XCTAssertEqual(GroupMonogram.colors(1).0, GroupMonogram.colors(7).0)
+        XCTAssertNotEqual(GroupMonogram.colors(1).0, GroupMonogram.colors(2).0)
+        _ = GroupMonogram.colors(-5)
+    }
 }

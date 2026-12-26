@@ -242,7 +242,8 @@ private struct PrismPage: View {
                     }
                 }
                 .buttonStyle(.plain)
-                if let friend {
+                // Уже друзья — метка не нужна: в ленте друзей она была на каждой записи
+                if let friend, friend != .friends {
                     FriendButton(state: friend, name: prism.author.name, onToggle: onFriend)
                 }
             }
@@ -259,7 +260,7 @@ private struct PrismPage: View {
             Button(action: onLike) {
                 VStack(spacing: 2) {
                     LikeHeart(liked: prism.liked, color: Palette.ink, size: 30)
-                    Text(compact(prism.likes)).textStyle(.label).lineLimit(1).fixedSize()
+                    Text(compact(prism.likes)).textStyle(.labelLarge).lineLimit(1).fixedSize()
                 }
                 .padding(4)
                 .contentShape(Rectangle())
@@ -274,23 +275,24 @@ private struct PrismPage: View {
             .buttonStyle(.plain)
             .accessibilityLabel(spoken(.comment, compact(prism.comments)))
             Button(action: onShare) {
-                sideLabel(.share, t("Поделиться"))
+                // Действия без чисел — только значки; название читает VoiceOver
+                sideLabel(.share, nil)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(spoken(.share, t("Поделиться")))
             Button(action: onSave) {
-                sideLabel(prism.saved ? .bookmarkFilled : .bookmark, prism.saved ? t("В закладках") : t("Сохранить"))
+                sideLabel(prism.saved ? .bookmarkFilled : .bookmark, nil)
             }
             .buttonStyle(.plain)
             .sensoryFeedback(.selection, trigger: prism.saved)
             .accessibilityLabel(prism.saved ? t("В закладках") : t("Сохранить"))
             if mine {
-                Button(action: onDelete) { sideLabel(.trash, t("Удалить")) }
+                Button(action: onDelete) { sideLabel(.trash, nil) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(spoken(.trash, t("Удалить")))
             }
             if let onReport {
-                Button(action: onReport) { sideLabel(.flag, t("Пожаловаться")) }
+                Button(action: onReport) { sideLabel(.flag, nil) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(spoken(.flag, t("Пожаловаться")))
             }
@@ -302,10 +304,10 @@ private struct PrismPage: View {
         icon.label == text ? text : icon.label + ", " + text
     }
 
-    private func sideLabel(_ icon: LineIcon, _ text: String) -> some View {
+    private func sideLabel(_ icon: LineIcon, _ text: String?) -> some View {
         VStack(spacing: 2) {
-            Glyph(kind: icon, color: Palette.ink, size: 30)
-            Text(text).textStyle(.label).lineLimit(1).fixedSize()
+            Glyph(kind: icon, color: Palette.ink, size: 28)
+            if let text { Text(text).textStyle(.labelLarge).lineLimit(1).fixedSize() }
         }
         .padding(4)
         .contentShape(Rectangle())

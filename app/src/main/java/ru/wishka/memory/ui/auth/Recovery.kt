@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +37,7 @@ import ru.wishka.memory.ui.components.GlassField
 import ru.wishka.memory.ui.components.GlowButton
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /**
  * Что «Безопасности» нужно для восстановления доступа: коды и почта.
@@ -75,7 +75,7 @@ fun RecoveryCodesDialog(
 ) {
     val context = LocalContext.current
     var saved by remember { mutableStateOf(false) }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = {},
         containerColor = Palette.Night,
         title = { Text(t("Коды восстановления"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

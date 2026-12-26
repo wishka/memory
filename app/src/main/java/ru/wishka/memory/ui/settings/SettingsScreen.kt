@@ -32,7 +32,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -94,6 +93,7 @@ import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.profile.RoundIconButton
 import ru.wishka.memory.ui.profile.SettingRow
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Что настройкам нужно от экрана входа: выход, смена пароля, удаление аккаунта. */
 class AccountActions(
@@ -268,7 +268,7 @@ private fun LazyListScope.mainPage(vm: AppViewModel, state: UiState, version: St
             Box(Modifier.clickable { confirm = true }) { SettingRow(LineIcon.Exit, t("Выйти")) {} }
         }
         if (confirm) {
-            AlertDialog(
+            MemoryAlertDialog(
                 onDismissRequest = { confirm = false },
                 containerColor = Palette.Night,
                 title = { Text(t("Выйти из аккаунта?"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -892,7 +892,7 @@ private fun SoundsPage(vm: AppViewModel, state: UiState) {
         if (!state.notifications.all) Hint(t("Сейчас все уведомления выключены — звуков не будет."))
     }
     editing?.let { kind ->
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { editing = null },
             containerColor = Palette.Night,
             title = { Text(kind.soundTitle, style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

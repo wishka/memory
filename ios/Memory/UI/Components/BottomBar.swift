@@ -3,11 +3,11 @@ import SwiftUI
 /// Нижняя панель: парящая «капсула» с семью вкладками —
 /// Лента · Истории · PRISM · Чаты · Группы · Вместе · Профиль.
 ///
-/// Почти непрозрачная: под ней прокручивается лента, и сквозь слишком
-/// прозрачное стекло текст записей мешал читать значки. Подпись видна
-/// только у выбранной вкладки — семь подписей на узком экране не
-/// помещаются. Выбранная вкладка светится сиренью, под ней короткая
-/// светящаяся черта. На «Чатах» — счётчик непрочитанных.
+/// Непрозрачная: под ней прокручивается лента, и сквозь стекло текст
+/// записей мешал читать значки. Подписей нет — семь подписей на узком
+/// экране не помещались, а значки и так узнаваемы; название вкладки
+/// читает VoiceOver. Выбранная вкладка светится сиренью, под ней —
+/// короткая черта. На «Чатах» — счётчик непрочитанных. Как на Android.
 struct BottomBar: View {
     let selected: AppTab
     let unread: Int
@@ -19,9 +19,9 @@ struct BottomBar: View {
                 item(tab)
             }
         }
-        .frame(height: 68)
+        .frame(height: 60)
         .background(
-            RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Palette.nightRGB.opacity(0.92))
+            RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Palette.night)
         )
         .glass(RoundedRectangle(cornerRadius: 28, style: .continuous), strong: true)
         .padding(.horizontal, 12)
@@ -69,13 +69,6 @@ struct BottomBar: View {
                     }
                 }
                 .frame(height: 28)
-                if active {
-                    Text(tab.title.uppercased())
-                        .textStyle(.label, tint)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 Capsule()
                     .fill(LinearGradient(colors: [Palette.lilac, Palette.sky], startPoint: .leading, endPoint: .trailing))
                     .frame(width: 18, height: 2)

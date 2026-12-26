@@ -18,6 +18,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.animateContentSize
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ru.wishka.memory.data.agoTitle
 import ru.wishka.memory.data.minutesSince
 import ru.wishka.memory.data.net.NetError
@@ -41,25 +49,45 @@ class SyncInfo(val status: NetStatus, val progress: (String) -> Float?)
 
 val LocalSync = compositionLocalOf { SyncInfo(NetStatus.Online) { null } }
 
-/** Полоска сверху: «Нет сети» / «Сервер не отвечает» и сколько ждёт отправки. */
+/**
+ * Значок сверху: «Нет сети» / «Нет связи с сервером» и сколько ждёт
+ * отправки. Сначала — короткая строка, через несколько секунд
+ * сворачивается в точку со счётчиком, чтобы не закрывать заголовок
+ * экрана; нажатие снова разворачивает. Связь вернулась — исчезает.
+ */
 @Composable
 fun NetBanner(status: NetStatus, waiting: Int, modifier: Modifier = Modifier) {
     if (status == NetStatus.Online) return
+    var expanded by remember(status) { mutableStateOf(true) }
+    LaunchedEffect(status, expanded) {
+        if (expanded) {
+            kotlinx.coroutines.delay(4_000)
+            expanded = false
+        }
+    }
     val text = when (status) {
-        NetStatus.Offline -> t("Нет сети — показываем сохранённое")
-        else -> t("Сервер не отвечает — попробуем ещё")
-    } + if (waiting > 0) " · " + tf("ждут отправки: %s", waiting) else ""
+        NetStatus.Offline -> t("Нет сети")
+        else -> t("Нет связи с сервером")
+    } + if (waiting > 0) " · " + tf("в очереди: %s", waiting) else ""
+    val dot = if (status == NetStatus.Offline) Palette.PearlPink else Palette.Sky
     Row(
         modifier
+            .animateContentSize()
             .clip(RoundedCornerShape(50))
-            .background(Palette.Void.copy(alpha = 0.85f))
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .background(Palette.Void.copy(alpha = 0.9f))
+            .clickable(onClickLabel = t("Подробнее")) { expanded = !expanded }
+            .semantics { liveRegion = LiveRegionMode.Polite; contentDescription = text }
+            .padding(horizontal = if (expanded) 12.dp else 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(if (status == NetStatus.Offline) Palette.PearlPink else Palette.Sky))
-        Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.labelLarge, color = Palette.Ink)
+        Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(dot))
+        if (expanded) {
+            Spacer(Modifier.width(7.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = Palette.Ink, maxLines = 1)
+        } else if (waiting > 0) {
+            Spacer(Modifier.width(5.dp))
+            Text("$waiting", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = Palette.Mist, maxLines = 1)
+        }
     }
 }
 

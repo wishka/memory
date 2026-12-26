@@ -41,7 +41,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Slider
@@ -114,6 +113,7 @@ import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.settings.MemorySwitch
 import ru.wishka.memory.ui.theme.Palette
 import java.io.File
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /**
  * «Студия» в профиле: свои значки, смайлы и стикеры. Четыре способа —
@@ -236,7 +236,7 @@ fun StickerStudioScreen(vm: AppViewModel, state: UiState, contentPadding: Paddin
 
     if (creating || naming != null) {
         var name by remember(naming) { mutableStateOf(naming?.name.orEmpty()) }
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { creating = false; naming = null },
             containerColor = Palette.Night,
             title = { Text(if (naming != null) t("Название коллекции") else t("Новая коллекция"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -263,7 +263,7 @@ fun StickerStudioScreen(vm: AppViewModel, state: UiState, contentPadding: Paddin
             dismissButton = { TextButton(onClick = { creating = false; naming = null }) { Text(t("Отмена"), color = Palette.Mist) } },
         )
     } else moving?.let { sticker ->
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { moving = null },
             containerColor = Palette.Night,
             title = { Text(t("В коллекцию"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

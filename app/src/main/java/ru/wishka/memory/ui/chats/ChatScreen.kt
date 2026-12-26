@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -104,6 +103,7 @@ import ru.wishka.memory.ui.components.PendingAttachments
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.components.rememberMediaPicker
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /**
  * Переписка: шапка с собеседником, сообщения и поле ввода над клавиатурой.
@@ -444,7 +444,7 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, chats: List<Chat>, blocked: Boolean
         })
     }
     if (choosingBackdrop) {
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { choosingBackdrop = false },
             containerColor = Palette.Night,
             title = { Text(t("Фон переписки"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -536,7 +536,7 @@ private fun ReplyBar(ref: ReplyRef, onCancel: () -> Unit) {
 /** Куда переслать: список переписок. */
 @Composable
 private fun ForwardDialog(chats: List<Chat>, onPick: (Chat) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Переслать"), style = MaterialTheme.typography.headlineSmall, color = Palette.Ink) },

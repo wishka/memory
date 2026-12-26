@@ -300,7 +300,7 @@ private fun PickerRow(
             contentAlignment = Alignment.Center,
         ) {
             if (busy) CircularProgressIndicator(color = Palette.OnAccent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-            else Text(t("ВЫБРАТЬ"), style = MaterialTheme.typography.labelSmall, color = Palette.OnAccent)
+            else Text(t("Выбрать"), style = MaterialTheme.typography.labelLarge, color = Palette.OnAccent)
         }
     }
 }

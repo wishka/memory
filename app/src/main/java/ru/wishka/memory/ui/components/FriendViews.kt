@@ -1,6 +1,5 @@
 package ru.wishka.memory.ui.components
 
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,7 +34,7 @@ fun FriendButton(state: FriendState, name: String, onToggle: () -> Unit, modifie
 /** «Удалить из друзей?» — перед тем как дружба прекратится. */
 @Composable
 fun RemoveFriendDialog(name: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Удалить из друзей?"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

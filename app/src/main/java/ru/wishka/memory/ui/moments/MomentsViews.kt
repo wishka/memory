@@ -25,7 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +68,7 @@ import ru.wishka.memory.ui.components.label
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.theme.Palette
 import kotlin.math.hypot
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 private fun minutesAgo(at: Long): Int = ((System.currentTimeMillis() - at) / 60_000).toInt().coerceAtLeast(0)
 
@@ -82,7 +82,7 @@ private fun minutesAgo(at: Long): Int = ((System.currentTimeMillis() - at) / 60_
 fun CapsuleDialog(friend: User, onSeal: (String) -> String?, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(tf("Капсула для %s", friend.name), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -208,7 +208,7 @@ fun SeriesSheet(vm: AppViewModel, state: UiState, id: Long) {
     val title = parts.firstNotNullOfOrNull { it.series?.title }.orEmpty()
     val mine = parts.any { it.author.id == state.me.id }
     val following = id in state.seriesKnown
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = vm::closeSeries,
         containerColor = Palette.Night,
         title = {
@@ -267,7 +267,7 @@ private fun postPreview(p: Post): String {
 @Composable
 fun SeriesPickerDialog(mine: List<SeriesRef>, onPick: (SeriesRef) -> Unit, onDismiss: () -> Unit) {
     var title by remember { mutableStateOf("") }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Продолжение следует"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

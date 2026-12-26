@@ -18,7 +18,7 @@ struct MomentsRow: View {
         let state = model.state
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
-                bubble(state.me, state.myMomentShown.map(Moments.title) ?? "＋ " + t("Мгновение"), mine: true) { editing = true }
+                bubble(state.me, state.myMomentShown.map(Moments.title) ?? "+ " + t("Мгновение"), mine: true) { editing = true }
                 ForEach(state.momentsShown, id: \.userId) { m in
                     if let p = person(state, m.userId) {
                         bubble(p, Moments.title(m), mine: false) { open = MomentOpen(moment: m, person: p) }
@@ -45,7 +45,8 @@ struct MomentsRow: View {
             VStack(spacing: 4) {
                 // Облачко с мыслью — над аватаром, как записка
                 Text(text)
-                    .textStyle(.label, mine ? Palette.mist : Palette.ink)
+                    .font(.custom(Fonts.interRegular, size: 12))
+                    .foregroundStyle(mine ? Palette.lilac : Palette.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 8)

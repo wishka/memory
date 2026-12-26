@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +68,7 @@ import ru.wishka.memory.ui.profile.RoundIconButton
 import ru.wishka.memory.ui.profile.SettingRow
 import ru.wishka.memory.ui.settings.MemorySwitch
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /**
  * Настройки группы за шестерёнкой. Создатель меняет заставку, название,
@@ -267,7 +267,7 @@ fun GroupSettingsScreen(vm: AppViewModel, group: Group, contentPadding: PaddingV
     }
 
     if (confirm) {
-        AlertDialog(
+        MemoryAlertDialog(
             onDismissRequest = { confirm = false },
             containerColor = Palette.Night,
             title = {

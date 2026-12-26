@@ -35,7 +35,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -96,6 +95,7 @@ import ru.wishka.memory.ui.components.rememberMediaPicker
 import ru.wishka.memory.ui.components.rememberThumbnail
 import ru.wishka.memory.ui.live.LiveBadge
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Градиент текстовой истории. */
 fun storyBrush(bg: Int): Brush {
@@ -496,7 +496,7 @@ fun StoryComposerScreen(vm: AppViewModel, state: UiState) {
 /** «Близкие друзья»: кому видны истории «для близких». Список знаете только вы. */
 @Composable
 fun CloseFriendsDialog(vm: AppViewModel, state: UiState, onDismiss: () -> Unit) {
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Близкие друзья"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -581,7 +581,7 @@ private fun HighlightEditor(vm: AppViewModel, state: UiState, existing: Highligh
     var title by remember { mutableStateOf(existing?.title.orEmpty()) }
     var picked by remember { mutableStateOf(existing?.storyIds.orEmpty()) }
     val archive = state.storyArchive
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(if (existing == null) t("Новое «Актуальное»") else t("Изменить «Актуальное»"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -642,7 +642,7 @@ private fun HighlightEditor(vm: AppViewModel, state: UiState, existing: Highligh
 private fun AddToHighlightDialog(vm: AppViewModel, state: UiState, story: Story, onDismiss: () -> Unit) {
     var title by remember { mutableStateOf("") }
     val mine = state.highlightsOf(state.me.id)
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("В «Актуальное»"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

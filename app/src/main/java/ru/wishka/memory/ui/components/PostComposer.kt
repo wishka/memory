@@ -358,7 +358,7 @@ private fun DraftsDialog(
     onDelete: (ru.wishka.memory.data.PostDraft) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    androidx.compose.material3.AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Черновики"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -419,7 +419,7 @@ fun PlacePickerDialog(current: SharedPlace?, onDone: (SharedPlace?) -> Unit, onD
     var title by remember { mutableStateOf(current?.title.orEmpty()) }
     var at by remember { mutableStateOf(current?.takeIf { it.lat != 0.0 || it.lon != 0.0 }?.at) }
     val locate = rememberLocate()
-    androidx.compose.material3.AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Где это было?"), color = Palette.Ink) },
