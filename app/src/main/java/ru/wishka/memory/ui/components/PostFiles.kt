@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -138,6 +139,54 @@ fun AudioRow(file: Attachment, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(4.dp))
         Glyph(LineIcon.Music, Palette.Lilac, size = 18.dp)
     }
+}
+
+/**
+ * Значок группы в списках: своё фото или «монограмма» — первая буква
+ * названия на градиенте из палитры. Цвета выбираются по группе, поэтому
+ * у соседних групп значки разные (раньше у всех был одинаковый кристалл).
+ */
+@Composable
+fun GroupThumb(group: Group, modifier: Modifier = Modifier) {
+    val cover = group.cover
+    if (cover != null && cover.kind == MediaKind.Photo) {
+        MediaTile(cover, modifier, maxSide = 256)
+        return
+    }
+    val (a, b) = GroupMonogram.colors(group.seed)
+    Box(
+        modifier.background(Brush.linearGradient(listOf(a, b))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            GroupMonogram.letter(group.name),
+            fontFamily = ru.wishka.memory.ui.theme.Unbounded,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+            fontSize = 22.sp,
+            color = androidx.compose.ui.graphics.Color.White,
+        )
+    }
+}
+
+/** Монограмма группы: буква и пара цветов — из той же гаммы, что палитра. */
+object GroupMonogram {
+    private val pairs = listOf(
+        0xFF844CAD to 0xFF307EC0,
+        0xFF5F3F96 to 0xFFBC92CD,
+        0xFF195699 to 0xFF307EC0,
+        0xFF3C2C59 to 0xFF844CAD,
+        0xFF844CAD to 0xFFBC92CD,
+        0xFF0F153A to 0xFF195699,
+    )
+
+    fun colors(seed: Int): Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> {
+        val (a, b) = pairs[Math.floorMod(seed, pairs.size)]
+        return androidx.compose.ui.graphics.Color(a) to androidx.compose.ui.graphics.Color(b)
+    }
+
+    /** Первая буква или цифра названия, заглавная; нет таких — «·». */
+    fun letter(name: String): String =
+        name.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "·"
 }
 
 /** Заставка группы: своё фото или туманность. */

@@ -95,7 +95,7 @@ private struct GroupRow: View {
             HStack(spacing: 12) {
                 Button(action: onOpen) {
                     HStack(spacing: 12) {
-                        GroupCover(group: group, maxPixel: 240)
+                        GroupThumb(group: group)
                             .frame(width: 56, height: 56)
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
@@ -113,9 +113,10 @@ private struct GroupRow: View {
                 }
                 .buttonStyle(.plain)
                 if group.mine {
-                    Text(t("ВАША")).textStyle(.label, Palette.lilac)
+                    Text(t("Ваша")).textStyle(.bodySmall, Palette.lilac)
                 } else if group.joined {
-                    GhostButton(title: t("Вы в группе"), action: onToggle)
+                    // Уже в группе — тихая метка вместо кнопки: выйти можно на странице группы
+                    Text(t("Вы в группе")).textStyle(.bodySmall, Palette.mist)
                 } else {
                     GlowButton(title: t("Вступить"), action: onToggle)
                 }

@@ -123,6 +123,50 @@ struct GroupCover: View {
     }
 }
 
+/// Значок группы в списках: своё фото или «монограмма» — первая буква
+/// названия на градиенте из палитры. Цвета выбираются по группе, поэтому
+/// у соседних групп значки разные. Как GroupThumb на Android.
+struct GroupThumb: View {
+    let group: MemoryGroup
+    var maxPixel: CGFloat = 240
+
+    var body: some View {
+        if let cover = group.cover, cover.kind == .photo {
+            Color.clear.overlay { MediaThumbnail(attachment: cover, maxPixel: maxPixel) }.clipped()
+        } else {
+            let (a, b) = GroupMonogram.colors(group.seed)
+            GeometryReader { geo in
+                ZStack {
+                    LinearGradient(colors: [a.color, b.color], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Text(GroupMonogram.letter(group.name))
+                        .font(.custom(Fonts.unboundedRegular, size: geo.size.width * 0.4))
+                        .foregroundStyle(.white)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Монограмма группы: буква и пара цветов — из той же гаммы, что палитра.
+enum GroupMonogram {
+    private static let pairs: [(UInt32, UInt32)] = [
+        (0x844CAD, 0x307EC0), (0x5F3F96, 0xBC92CD), (0x195699, 0x307EC0),
+        (0x3C2C59, 0x844CAD), (0x844CAD, 0xBC92CD), (0x0F153A, 0x195699),
+    ]
+
+    static func colors(_ seed: Int) -> (RGB, RGB) {
+        let n = pairs.count
+        let (a, b) = pairs[((seed % n) + n) % n]
+        return (RGB(a), RGB(b))
+    }
+
+    /// Первая буква или цифра названия, заглавная; нет таких — «·».
+    static func letter(_ name: String) -> String {
+        name.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "·"
+    }
+}
+
 /// Выбор музыки для записи: трек из «Моей музыки» или звуковой файл с
 /// телефона. Выбранное копируется отдельным вложением — удалят трек,
 /// запись файл не потеряет.

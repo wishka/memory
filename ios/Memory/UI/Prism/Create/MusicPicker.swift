@@ -195,7 +195,7 @@ struct MusicPicker: View {
                     ProgressView().tint(Palette.lilac).frame(width: 80)
                 } else {
                     Button(action: onChoose) {
-                        Text(t("ВЫБРАТЬ"))
+                        Text(t("Выбрать"))
                             .textStyle(.labelLarge, Palette.onAccent)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)

@@ -178,7 +178,7 @@ private fun GroupRow(group: Group, onOpen: () -> Unit, onToggle: () -> Unit) {
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ru.wishka.memory.ui.components.GroupCover(group, Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)))
+            ru.wishka.memory.ui.components.GroupThumb(group, Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,9 +195,10 @@ private fun GroupRow(group: Group, onOpen: () -> Unit, onToggle: () -> Unit) {
             when {
                 group.mine -> Row(verticalAlignment = Alignment.CenterVertically) {
                     if (group.muted) Glyph(LineIcon.BellOff, Palette.Mist, size = 16.dp, modifier = Modifier.padding(end = 6.dp))
-                    Text(t("ВАША"), style = MaterialTheme.typography.labelSmall, color = Palette.Lilac)
+                    Text(t("Ваша"), style = MaterialTheme.typography.bodyMedium, color = Palette.Lilac)
                 }
-                group.joined -> GhostButton(t("Вы в группе"), onClick = onToggle)
+                // Уже в группе — тихая метка вместо кнопки: выйти можно на странице группы
+                group.joined -> Text(t("Вы в группе"), style = MaterialTheme.typography.bodyMedium, color = Palette.Mist)
                 else -> GlowButton(t("Вступить"), onClick = onToggle)
             }
         }

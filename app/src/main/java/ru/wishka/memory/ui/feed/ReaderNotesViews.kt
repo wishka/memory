@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +41,7 @@ import ru.wishka.memory.ui.UiState
 import ru.wishka.memory.ui.components.GlassField
 import ru.wishka.memory.ui.components.LocalLinkActions
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Под записью: «Читатели добавили контекст» — нажать, чтобы оценить или прочитать все. */
 @Composable
@@ -80,7 +80,7 @@ fun NotesDialog(vm: AppViewModel, state: UiState, sheet: NotesSheet) {
     var source by remember(sheet.postId) { mutableStateOf("") }
     var error by remember(sheet.postId) { mutableStateOf<String?>(null) }
     var sending by remember(sheet.postId) { mutableStateOf(false) }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = vm::closeNotes,
         containerColor = Palette.Night,
         title = { Text(t("Заметки читателей"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

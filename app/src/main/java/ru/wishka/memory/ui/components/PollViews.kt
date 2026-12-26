@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -132,7 +131,7 @@ fun PollEditorDialog(onDismiss: () -> Unit, onCreate: (PollDraft) -> Unit) {
     var multiple by remember { mutableStateOf(false) }
     val draft = PollDraft(question, options, multiple)
     val valid = draft.build(0) != null
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Night,
         title = { Text(t("Новый опрос"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

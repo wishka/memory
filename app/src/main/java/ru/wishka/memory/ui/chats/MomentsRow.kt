@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ru.wishka.memory.data.Demo
 import ru.wishka.memory.data.Directory
 import ru.wishka.memory.data.Moment
@@ -40,6 +40,7 @@ import ru.wishka.memory.ui.components.Avatar
 import ru.wishka.memory.ui.components.GlassField
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 private fun minutesAgo(at: Long) = ((System.currentTimeMillis() - at) / 60_000).toInt().coerceAtLeast(0)
 
@@ -53,7 +54,7 @@ fun MomentsRow(vm: AppViewModel, state: UiState) {
     var open by remember { mutableStateOf<Moment?>(null) }
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "mine") {
-            MomentBubble(state.me, state.myMomentShown?.let(Moments::title) ?: ("＋ " + t("Мгновение")), mine = true) { editing = true }
+            MomentBubble(state.me, state.myMomentShown?.let(Moments::title) ?: ("+ " + t("Мгновение")), mine = true) { editing = true }
         }
         items(state.momentsShown, key = { "m" + it.userId }) { m ->
             val person = person(state, m.userId) ?: return@items
@@ -76,8 +77,8 @@ private fun MomentBubble(user: User, text: String, mine: Boolean, onClick: () ->
         // Облачко с мыслью — над аватаром, как записка
         Text(
             text,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (mine) Palette.Mist else Palette.Ink,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 15.sp),
+            color = if (mine) Palette.Lilac else Palette.Ink,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -100,7 +101,7 @@ private fun MomentEditorDialog(vm: AppViewModel, current: Moment?, onClose: () -
     var text by remember { mutableStateOf(current?.text.orEmpty()) }
     var emoji by remember { mutableStateOf(current?.emoji.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onClose,
         containerColor = Palette.Night,
         title = { Text(t("Мгновение"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -145,7 +146,7 @@ private fun MomentEditorDialog(vm: AppViewModel, current: Moment?, onClose: () -
 private fun MomentDialog(vm: AppViewModel, m: Moment, person: User, onClose: () -> Unit) {
     var reply by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = onClose,
         containerColor = Palette.Night,
         title = { Text(person.name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

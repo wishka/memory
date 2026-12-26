@@ -360,7 +360,12 @@ val GuideAction.title: String
 fun GuideFeedCard(vm: AppViewModel, modifier: Modifier = Modifier) {
     GlassCard(modifier = modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-            EmojiBadge("🧭")
+            // В ленте — свой значок, не эмодзи: рядом с линейными значками записи он смотрится ровнее
+            Box(
+                Modifier.size(48.dp).clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(Palette.AccentA, Palette.AccentB))),
+                contentAlignment = Alignment.Center,
+            ) { ru.wishka.memory.ui.components.Glyph(ru.wishka.memory.ui.components.LineIcon.Info, Palette.OnAccent, size = 22.dp) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(t("Гид по Memory"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink)

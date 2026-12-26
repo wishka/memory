@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +44,7 @@ import ru.wishka.memory.ui.components.GlassCard
 import ru.wishka.memory.ui.components.GlassField
 import ru.wishka.memory.ui.components.glass
 import ru.wishka.memory.ui.theme.Palette
+import ru.wishka.memory.ui.components.MemoryAlertDialog
 
 /** Записи выбранной ленты («Для вас» или своей) — уже по порядку. */
 fun rankedFeed(state: UiState, choice: FeedChoice, stars: List<Star>): List<Post> {
@@ -111,7 +111,7 @@ fun WhyDialog(vm: AppViewModel, state: UiState, post: Post, stars: List<Star>) {
     val reasons = FeedRank.why(
         post, choice, state.me.id, state.following, FeedRank.closeness(stars), custom, state.feedMark, System.currentTimeMillis(),
     )
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = vm::closeWhy,
         containerColor = Palette.Night,
         title = { Text(t("Почему я это вижу"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },
@@ -138,7 +138,7 @@ fun FeedEditorDialog(vm: AppViewModel, state: UiState, existing: CustomFeed?) {
     var kinds by remember(existing?.id) { mutableStateOf(existing?.kinds.orEmpty()) }
     var tags by remember(existing?.id) { mutableStateOf(existing?.tags?.joinToString(", ") { "#$it" }.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    MemoryAlertDialog(
         onDismissRequest = vm::closeFeedEditor,
         containerColor = Palette.Night,
         title = { Text(if (existing == null) t("Своя лента") else t("Правила ленты"), style = MaterialTheme.typography.titleMedium, color = Palette.Ink) },

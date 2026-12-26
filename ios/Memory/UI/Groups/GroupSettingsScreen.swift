@@ -49,10 +49,10 @@ struct GroupSettingsScreen: View {
                             .padding(.horizontal, 16)
                         FlowLayout(spacing: 10) {
                             PhotosPicker(selection: $coverItem, matching: .images) {
-                                Text(t("Сменить заставку").uppercased())
-                                    .textStyle(.label, Palette.onAccent)
-                                    .padding(.horizontal, 20)
-                                    .padding(.vertical, 10)
+                                Text(t("Сменить заставку"))
+                                    .textStyle(.labelLarge, Palette.onAccent)
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 9)
                                     .background(Capsule().fill(LinearGradient(colors: [Palette.accentA, Palette.accentB], startPoint: .leading, endPoint: .trailing)))
                             }
                             if let cover = group.cover, cover.kind == .photo {

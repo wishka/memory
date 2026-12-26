@@ -26,7 +26,31 @@ val Inter = FontFamily(
     Font(R.font.inter_semibold, FontWeight.SemiBold),
 )
 
+// Все стили — на наших шрифтах: стили, что не заданы ниже явно, раньше
+// брали шрифт системы (Roboto), и подписи выглядели «из другого приложения».
+private val Base = Typography()
+
 val MemoryTypography = Typography(
+    displayLarge = Base.displayLarge.copy(fontFamily = Unbounded, fontWeight = FontWeight.ExtraLight),
+    displayMedium = Base.displayMedium.copy(fontFamily = Unbounded, fontWeight = FontWeight.ExtraLight),
+    headlineLarge = Base.headlineLarge.copy(fontFamily = Unbounded, fontWeight = FontWeight.ExtraLight),
+    headlineMedium = Base.headlineMedium.copy(fontFamily = Unbounded, fontWeight = FontWeight.ExtraLight),
+    titleLarge = TextStyle(
+        fontFamily = Inter, fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp, lineHeight = 26.sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = Inter, fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp, lineHeight = 20.sp,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = Inter, fontWeight = FontWeight.Normal,
+        fontSize = 13.sp, lineHeight = 18.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = Inter, fontWeight = FontWeight.Medium,
+        fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.02.em,
+    ),
     // Заголовок экрана: «ЛЕНТА», «ЧАТЫ», «ПРОФИЛЬ»
     displaySmall = TextStyle(
         fontFamily = Unbounded, fontWeight = FontWeight.ExtraLight,
@@ -52,9 +76,10 @@ val MemoryTypography = Typography(
         fontFamily = Inter, fontWeight = FontWeight.Medium,
         fontSize = 14.sp, letterSpacing = 0.02.em,
     ),
-    // Подписи вкладок и мелкие метки — капслоком с разрядкой
+    // Заголовки разделов и мелкие метки — капслоком с лёгкой разрядкой
+    // (11 sp: 10 на пёстром фоне читалось с трудом, широкая разрядка рябила)
     labelSmall = TextStyle(
         fontFamily = Inter, fontWeight = FontWeight.Medium,
-        fontSize = 10.sp, letterSpacing = 0.14.em,
+        fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.08.em,
     ),
 )

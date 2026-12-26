@@ -3,6 +3,7 @@ package ru.wishka.memory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.wishka.memory.ui.components.GroupMonogram
 import ru.wishka.memory.ui.theme.Palette
 import ru.wishka.memory.ui.theme.PaletteColors
 import kotlin.math.pow
@@ -48,5 +49,17 @@ class Round33Test {
         val p = Palette.Light
         assertTrue(contrast(p.ink, p.night) >= 7.0)
         assertTrue(contrast(p.mist, p.night) >= 4.5)
+    }
+
+    @Test
+    fun groupMonogram() {
+        // Буква — первая буква или цифра названия, заглавная
+        assertEquals("Н", GroupMonogram.letter("ночное небо"))
+        assertEquals("3", GroupMonogram.letter("«3 дня в горах»"))
+        assertEquals("·", GroupMonogram.letter("…"))
+        // Цвета — по группе; отрицательный seed не роняет
+        assertEquals(GroupMonogram.colors(1), GroupMonogram.colors(7))
+        assertTrue(GroupMonogram.colors(1) != GroupMonogram.colors(2))
+        GroupMonogram.colors(-5)
     }
 }
